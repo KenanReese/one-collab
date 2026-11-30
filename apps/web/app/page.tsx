@@ -22,10 +22,34 @@ const showcases = [
     line: "No ghosted bookings. The show goes on.",
   },
   {
-    src: "/images/beautician-client.jpg",
-    alt: "A beautician welcoming a client with a confirmed booking",
-    who: "Beauty pros × clients",
+    src: "/images/stylist-client.jpg",
+    alt: "A hair stylist hugging her client arriving at a trendy salon",
+    who: "Stylists × clients",
     line: "No-shows stop costing you money.",
+  },
+  {
+    src: "/images/trainer-client.jpg",
+    alt: "A personal trainer high-fiving his client at a sunrise park workout",
+    who: "Trainers × athletes",
+    line: "Every session paid the moment you both show up.",
+  },
+  {
+    src: "/images/barber-client.jpg",
+    alt: "A barber dapping up his client at an urban barbershop",
+    who: "Barbers × regulars",
+    line: "The chair is never empty for nothing.",
+  },
+  {
+    src: "/images/tattoo-client.jpg",
+    alt: "A tattoo artist showing a design sketch to an excited client",
+    who: "Tattoo artists × collectors",
+    line: "Deposits locked before the needle touches skin.",
+  },
+  {
+    src: "/images/dj-host.jpg",
+    alt: "A DJ greeting the event host at a rooftop party at dusk",
+    who: "DJs × event hosts",
+    line: "Booked, locked, and paid before the last track.",
   },
 ];
 

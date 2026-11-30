@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import * as store from "./store.js";
+import * as social from "./social.js";
 import { signToken, verifyToken, verifyPassword } from "./auth.js";
 import { createPaymentProvider } from "./payments/index.js";
 import { feePct } from "./payments/fees.js";
@@ -24,7 +25,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     }
   });
 
-  app.use(express.json());
+  app.use(express.json({ limit: "12mb" })); // allows base64 image uploads
+  app.use("/uploads", express.static(social.UPLOADS_DIR));
 
   // ---------- helpers ----------
 
@@ -90,6 +92,119 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
   );
 
   app.get("/api/users/me", auth, (req, res) => res.json({ user: me(req.user) }));
+
+  // ---------- social ----------
+
+  app.patch(
+    "/api/users/me",
+    auth,
+    wrap(async (req, res) => {
+      const { bio, name, avatarBase64 } = req.body ?? {};
+      let avatarUrl = null;
+      if (avatarBase64) avatarUrl = social.saveImage(avatarBase64).url;
+      const user = await social.updateProfile(req.user.id, {
+        bio: typeof bio === "string" ? bio.slice(0, 300) : null,
+        name: typeof name === "string" && name.trim() ? name.trim() : null,
+        avatarUrl,
+      });
+      res.json({ user: { ...user, balanceCents: req.user.balanceCents } });
+    })
+  );
+
+  app.get(
+    "/api/users/search",
+    auth,
+    wrap(async (req, res) => {
+      const q = (req.query.q ?? "").toString().trim();
+      if (!q) return res.json({ users: [] });
+      res.json({ users: await social.searchUsers(q, req.user.id) });
+    })
+  );
+
+  app.post(
+    "/api/uploads",
+    auth,
+    wrap(async (req, res) => {
+      res.status(201).json(social.saveImage(req.body?.imageBase64));
+    })
+  );
+
+  app.get(
+    "/api/feed",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ posts: await social.feed(req.user.id) });
+    })
+  );
+
+  app.post(
+    "/api/posts",
+    auth,
+    wrap(async (req, res) => {
+      const { imageBase64, imageUrl, caption } = req.body ?? {};
+      const url = imageBase64 ? social.saveImage(imageBase64).url : imageUrl;
+      res.status(201).json({ post: await social.createPost(req.user.id, { imageUrl: url, caption }) });
+    })
+  );
+
+  app.delete(
+    "/api/posts/:id",
+    auth,
+    wrap(async (req, res) => {
+      await social.deletePost(req.user.id, req.params.id);
+      res.json({ ok: true });
+    })
+  );
+
+  app.get(
+    "/api/profiles/:id",
+    auth,
+    wrap(async (req, res) => {
+      res.json(await social.getProfile(req.params.id, req.user.id));
+    })
+  );
+
+  app.post(
+    "/api/profiles/:id/follow",
+    auth,
+    wrap(async (req, res) => {
+      await social.follow(req.user.id, req.params.id);
+      res.json(await social.getProfile(req.params.id, req.user.id));
+    })
+  );
+
+  app.post(
+    "/api/profiles/:id/unfollow",
+    auth,
+    wrap(async (req, res) => {
+      await social.unfollow(req.user.id, req.params.id);
+      res.json(await social.getProfile(req.params.id, req.user.id));
+    })
+  );
+
+  app.get(
+    "/api/messages",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ conversations: await social.conversations(req.user.id) });
+    })
+  );
+
+  app.get(
+    "/api/messages/:userId",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ messages: await social.thread(req.user.id, req.params.userId) });
+    })
+  );
+
+  app.post(
+    "/api/messages/:userId",
+    auth,
+    wrap(async (req, res) => {
+      res.status(201).json({ message: await social.sendMessage(req.user.id, req.params.userId, req.body?.body) });
+    })
+  );
 
   // ---------- payments ----------
 

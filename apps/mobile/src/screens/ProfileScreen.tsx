@@ -1,0 +1,401 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Alert,
+  Dimensions,
+  FlatList,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import * as ImagePicker from "expo-image-picker";
+import { absUrl, api, money, session, type Profile, type PublicUser, type User } from "../api";
+import { Avatar, Button, Card, ErrorBanner, Input } from "../components";
+import { colors } from "../theme";
+
+const GRID_W = Dimensions.get("window").width - 32;
+
+function PostGrid({ posts, onDelete }: { posts: Profile["posts"]; onDelete?: (id: string) => void }) {
+  if (posts.length === 0) {
+    return <Text style={{ color: colors.muted, marginTop: 16, textAlign: "center" }}>No posts yet.</Text>;
+  }
+  return (
+    <View style={styles.grid}>
+      {posts.map((p) => (
+        <Pressable
+          key={p.id}
+          onLongPress={
+            onDelete
+              ? () =>
+                  Alert.alert("Delete post?", p.caption || "This post will be removed.", [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Delete", style: "destructive", onPress: () => onDelete(p.id) },
+                  ])
+              : undefined
+          }
+        >
+          <Image source={{ uri: absUrl(p.imageUrl) ?? undefined }} style={styles.gridImage} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function Stats({ profile }: { profile: Profile }) {
+  return (
+    <View style={styles.stats}>
+      <View style={styles.stat}>
+        <Text style={styles.statNum}>{profile.postCount}</Text>
+        <Text style={styles.statLabel}>Posts</Text>
+      </View>
+      <View style={styles.stat}>
+        <Text style={styles.statNum}>{profile.followers}</Text>
+        <Text style={styles.statLabel}>Followers</Text>
+      </View>
+      <View style={styles.stat}>
+        <Text style={styles.statNum}>{profile.following}</Text>
+        <Text style={styles.statLabel}>Following</Text>
+      </View>
+    </View>
+  );
+}
+
+async function pickImage(): Promise<string | null> {
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) return null;
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    allowsEditing: true,
+    aspect: [1, 1],
+    quality: 0.7,
+    base64: true,
+  });
+  if (result.canceled || !result.assets[0]?.base64) return null;
+  return `data:image/jpeg;base64,${result.assets[0].base64}`;
+}
+
+export function ProfileScreen({
+  token,
+  me,
+  onSignedOut,
+}: {
+  token: string;
+  me: User;
+  onSignedOut: () => void;
+}) {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [wallet, setWallet] = useState(me.balanceCents);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [bio, setBio] = useState(me.bio ?? "");
+  const [busy, setBusy] = useState(false);
+  const [newPost, setNewPost] = useState<{ imageBase64: string; caption: string } | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [p, meRes] = await Promise.all([api.profile(token, me.id), api.me(token)]);
+      setProfile(p);
+      setWallet(meRes.user.balanceCents);
+      setBio(p.user.bio);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load your profile.");
+    }
+  }, [token, me.id]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  async function saveProfile() {
+    setBusy(true);
+    try {
+      await api.updateMe(token, { bio });
+      setEditing(false);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeAvatar() {
+    const img = await pickImage();
+    if (!img) return;
+    setBusy(true);
+    try {
+      await api.updateMe(token, { avatarBase64: img });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update your photo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startPost() {
+    const img = await pickImage();
+    if (img) setNewPost({ imageBase64: img, caption: "" });
+  }
+
+  async function sharePost() {
+    if (!newPost) return;
+    setBusy(true);
+    try {
+      await api.createPost(token, { imageBase64: newPost.imageBase64, caption: newPost.caption });
+      setNewPost(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not share the post.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deletePost(id: string) {
+    try {
+      await api.deletePost(token, id);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the post.");
+    }
+  }
+
+  async function logout() {
+    await session.clear();
+    onSignedOut();
+  }
+
+  if (!profile) {
+    return (
+      <View style={[styles.container, { justifyContent: "center" }]}>
+        <ErrorBanner message={error} />
+        <Text style={{ color: colors.muted, textAlign: "center" }}>Loading…</Text>
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView style={{ backgroundColor: colors.bg, flex: 1 }} contentContainerStyle={styles.container}>
+      <View style={styles.headerRow}>
+        <Pressable onPress={changeAvatar}>
+          <Avatar user={profile.user} size={84} />
+          <Text style={styles.changePhoto}>edit</Text>
+        </Pressable>
+        <Stats profile={profile} />
+      </View>
+      <Text style={styles.name}>{profile.user.name}</Text>
+      <Text style={styles.handle}>@{profile.user.handle}</Text>
+
+      {editing ? (
+        <View style={{ marginTop: 12 }}>
+          <Input
+            label="Bio"
+            value={bio}
+            onChangeText={setBio}
+            multiline
+            autoCapitalize="sentences"
+            placeholder="Tell clients what you do…"
+          />
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <View style={{ flex: 1 }}>
+              <Button title="Save" onPress={saveProfile} busy={busy} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button title="Cancel" onPress={() => setEditing(false)} variant="secondary" />
+            </View>
+          </View>
+        </View>
+      ) : (
+        <>
+          {!!profile.user.bio && <Text style={styles.bio}>{profile.user.bio}</Text>}
+          <Text style={styles.editLink} onPress={() => setEditing(true)}>
+            {profile.user.bio ? "Edit bio" : "Add a bio"}
+          </Text>
+        </>
+      )}
+
+      <Card style={{ marginTop: 16 }}>
+        <Text style={{ color: colors.muted, fontSize: 13 }}>OC wallet</Text>
+        <Text style={{ color: colors.accent, fontSize: 24, fontWeight: "900", marginTop: 2 }}>
+          {money(wallet)}
+        </Text>
+      </Card>
+
+      <ErrorBanner message={error} />
+
+      <View style={{ marginBottom: 6, marginTop: 16 }}>
+        <Button title="+ Share your work" onPress={startPost} busy={busy} />
+      </View>
+
+      <PostGrid posts={profile.posts} onDelete={deletePost} />
+
+      <Text style={styles.logout} onPress={logout}>
+        Log out
+      </Text>
+
+      <Modal visible={!!newPost} transparent animationType="slide" onRequestClose={() => setNewPost(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>New post</Text>
+            {newPost && <Image source={{ uri: newPost.imageBase64 }} style={styles.preview} />}
+            <TextInput
+              style={styles.captionInput}
+              placeholder="Write a caption…"
+              placeholderTextColor={colors.muted}
+              value={newPost?.caption ?? ""}
+              onChangeText={(caption) => setNewPost((p) => (p ? { ...p, caption } : p))}
+              multiline
+            />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Button title="Share" onPress={sharePost} busy={busy} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button title="Cancel" onPress={() => setNewPost(null)} variant="secondary" />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </ScrollView>
+  );
+}
+
+export function UserProfileScreen({
+  token,
+  userId,
+  onBack,
+  onMessage,
+  onBook,
+}: {
+  token: string;
+  userId: string;
+  onBack: () => void;
+  onMessage: (user: PublicUser) => void;
+  onBook: (email: string) => void;
+}) {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      setProfile(await api.profile(token, userId));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load this profile.");
+    }
+  }, [token, userId]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  async function toggleFollow() {
+    if (!profile) return;
+    try {
+      const updated = profile.isFollowing
+        ? await api.unfollow(token, userId)
+        : await api.follow(token, userId);
+      setProfile(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update follow.");
+    }
+  }
+
+  return (
+    <ScrollView style={{ backgroundColor: colors.bg, flex: 1 }} contentContainerStyle={styles.container}>
+      <Text style={styles.back} onPress={onBack}>
+        ‹ Back
+      </Text>
+      <ErrorBanner message={error} />
+      {profile && (
+        <>
+          <View style={styles.headerRow}>
+            <Avatar user={profile.user} size={84} />
+            <Stats profile={profile} />
+          </View>
+          <Text style={styles.name}>{profile.user.name}</Text>
+          <Text style={styles.handle}>@{profile.user.handle}</Text>
+          {!!profile.user.bio && <Text style={styles.bio}>{profile.user.bio}</Text>}
+
+          {!profile.isMe && (
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 16 }}>
+              <View style={{ flex: 1 }}>
+                <Button
+                  title={profile.isFollowing ? "Following" : "Follow"}
+                  onPress={toggleFollow}
+                  variant={profile.isFollowing ? "secondary" : "primary"}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button title="Message" onPress={() => onMessage(profile.user)} variant="secondary" />
+              </View>
+            </View>
+          )}
+          {!profile.isMe && (
+            <View style={{ marginTop: 10 }}>
+              <Button title="Book a collab" onPress={() => onBook(profile.user.email)} />
+            </View>
+          )}
+
+          <PostGrid posts={profile.posts} />
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { padding: 16, paddingBottom: 110, paddingTop: 60 },
+  back: { color: colors.accent, fontSize: 16, marginBottom: 12 },
+  headerRow: { alignItems: "center", flexDirection: "row", gap: 20 },
+  changePhoto: { color: colors.accent, fontSize: 12, marginTop: 4, textAlign: "center" },
+  stats: { flex: 1, flexDirection: "row", justifyContent: "space-around" },
+  stat: { alignItems: "center" },
+  statNum: { color: colors.text, fontSize: 18, fontWeight: "800" },
+  statLabel: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  name: { color: colors.text, fontSize: 20, fontWeight: "800", marginTop: 12 },
+  handle: { color: colors.muted, fontSize: 14, marginTop: 2 },
+  bio: { color: colors.text, fontSize: 14, lineHeight: 20, marginTop: 8 },
+  editLink: { color: colors.accent, fontSize: 14, marginTop: 6 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 16 },
+  gridImage: {
+    backgroundColor: colors.card,
+    borderRadius: 6,
+    height: (GRID_W - 8) / 3,
+    width: (GRID_W - 8) / 3,
+  },
+  logout: { color: colors.danger, marginTop: 28, textAlign: "center" },
+  modalBackdrop: {
+    backgroundColor: "rgba(0,0,0,0.85)",
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  modalCard: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    paddingBottom: 40,
+  },
+  modalTitle: { color: colors.text, fontSize: 18, fontWeight: "800", marginBottom: 14 },
+  preview: { aspectRatio: 1, borderRadius: 12, marginBottom: 12, width: "100%" },
+  captionInput: {
+    backgroundColor: colors.bg,
+    borderColor: colors.border,
+    borderRadius: 12,
+    borderWidth: 1,
+    color: colors.text,
+    fontSize: 15,
+    marginBottom: 14,
+    minHeight: 60,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+});

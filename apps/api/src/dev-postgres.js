@@ -23,6 +23,7 @@ export async function ensureDatabase() {
     password: "onecollab-dev",
     port,
     persistent: true,
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
   });
 
   if (!existsSync(path.join(databaseDir, "PG_VERSION"))) {

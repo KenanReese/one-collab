@@ -19,6 +19,8 @@ function rowToUser(row) {
     passwordHash: row.password_hash,
     balanceCents: row.balance_cents,
     stripeAccountId: row.stripe_account_id,
+    bio: row.bio ?? "",
+    avatarUrl: row.avatar_url,
     createdAt: row.created_at.toISOString(),
   };
 }
@@ -90,8 +92,8 @@ export async function setStripeAccount(userId, accountId) {
 
 export function publicUser(user) {
   if (!user) return null;
-  const { id, name, handle, email, createdAt } = user;
-  return { id, name, handle, email, createdAt };
+  const { id, name, handle, email, bio, avatarUrl, createdAt } = user;
+  return { id, name, handle, email, bio: bio ?? "", avatarUrl: avatarUrl ?? null, createdAt };
 }
 
 // ---------- collabs ----------

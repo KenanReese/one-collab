@@ -6,15 +6,17 @@ import { colors } from "../theme";
 
 export function NewCollabScreen({
   token,
+  prefillEmail,
   onCreated,
   onBack,
 }: {
   token: string;
+  prefillEmail?: string;
   onCreated: (id: string) => void;
   onBack: () => void;
 }) {
   const [form, setForm] = useState({
-    payeeEmail: "",
+    payeeEmail: prefillEmail ?? "",
     title: "",
     description: "",
     amount: "",

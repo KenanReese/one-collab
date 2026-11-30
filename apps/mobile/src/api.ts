@@ -26,6 +26,52 @@ export type User = {
   handle: string;
   email: string;
   balanceCents: number;
+  bio?: string;
+  avatarUrl?: string | null;
+};
+
+export type PublicUser = {
+  id: string;
+  name: string;
+  handle: string;
+  email: string;
+  bio: string;
+  avatarUrl: string | null;
+  createdAt: string;
+};
+
+export type Post = {
+  id: string;
+  imageUrl: string;
+  caption: string;
+  createdAt: string;
+  isMine: boolean;
+  isFollowing?: boolean;
+  user: PublicUser;
+};
+
+export type Profile = {
+  user: PublicUser;
+  followers: number;
+  following: number;
+  postCount: number;
+  isFollowing: boolean;
+  isMe: boolean;
+  posts: Post[];
+};
+
+export type Message = {
+  id: string;
+  senderId: string;
+  recipientId: string;
+  body: string;
+  mine: boolean;
+  createdAt: string;
+};
+
+export type Conversation = {
+  user: PublicUser;
+  lastMessage: Message;
 };
 
 export type HistoryEvent = { type: string; userId: string; note: string; at: string };
@@ -135,6 +181,27 @@ export const api = {
   payoutStatus: (token: string) => request<PayoutStatus>("/api/payments/status", { token }),
   connectPayouts: (token: string) =>
     request<{ url: string }>("/api/payments/connect", { method: "POST", token, body: {} }),
+
+  // ---- social ----
+  updateMe: (token: string, body: { bio?: string; name?: string; avatarBase64?: string }) =>
+    request<{ user: User }>("/api/users/me", { method: "PATCH", token, body }),
+  searchUsers: (token: string, q: string) =>
+    request<{ users: PublicUser[] }>(`/api/users/search?q=${encodeURIComponent(q)}`, { token }),
+  feed: (token: string) => request<{ posts: Post[] }>("/api/feed", { token }),
+  createPost: (token: string, body: { imageBase64: string; caption?: string }) =>
+    request<{ post: Post }>("/api/posts", { method: "POST", token, body }),
+  deletePost: (token: string, id: string) =>
+    request<{ ok: boolean }>(`/api/posts/${id}`, { method: "DELETE", token }),
+  profile: (token: string, userId: string) => request<Profile>(`/api/profiles/${userId}`, { token }),
+  follow: (token: string, userId: string) =>
+    request<Profile>(`/api/profiles/${userId}/follow`, { method: "POST", token }),
+  unfollow: (token: string, userId: string) =>
+    request<Profile>(`/api/profiles/${userId}/unfollow`, { method: "POST", token }),
+  conversations: (token: string) => request<{ conversations: Conversation[] }>("/api/messages", { token }),
+  thread: (token: string, userId: string) =>
+    request<{ messages: Message[] }>(`/api/messages/${userId}`, { token }),
+  sendMessage: (token: string, userId: string, body: string) =>
+    request<{ message: Message }>(`/api/messages/${userId}`, { method: "POST", token, body: { body } }),
   checkin: (token: string, id: string, scannedToken: string) =>
     request<{ collab: Collab }>(`/api/collabs/${id}/checkin`, {
       method: "POST",
@@ -152,3 +219,7 @@ export const session = {
 };
 
 export const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+/** Resolve server-relative upload URLs (e.g. /uploads/x.jpg) to absolute. */
+export const absUrl = (url: string | null | undefined) =>
+  url ? (url.startsWith("/") ? `${API_BASE}${url}` : url) : null;

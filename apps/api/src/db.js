@@ -69,6 +69,40 @@ CREATE TABLE IF NOT EXISTS collabs (
 
 CREATE INDEX IF NOT EXISTS collabs_payer_idx ON collabs (payer_id);
 CREATE INDEX IF NOT EXISTS collabs_payee_idx ON collabs (payee_id);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS bio text NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text;
+
+CREATE TABLE IF NOT EXISTS posts (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id),
+  image_url text NOT NULL,
+  caption text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS posts_user_idx ON posts (user_id);
+CREATE INDEX IF NOT EXISTS posts_created_idx ON posts (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id uuid NOT NULL REFERENCES users(id),
+  followee_id uuid NOT NULL REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (follower_id, followee_id)
+);
+
+CREATE INDEX IF NOT EXISTS follows_followee_idx ON follows (followee_id);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id uuid PRIMARY KEY,
+  sender_id uuid NOT NULL REFERENCES users(id),
+  recipient_id uuid NOT NULL REFERENCES users(id),
+  body text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS messages_sender_idx ON messages (sender_id, created_at);
+CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages (recipient_id, created_at);
 `;
 
 export async function initSchema() {

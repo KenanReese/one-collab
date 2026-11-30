@@ -131,5 +131,5 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.text, flex: 1, fontSize: 17, fontWeight: "700", marginRight: 8 },
   cardSub: { color: colors.muted, fontSize: 13, marginTop: 4 },
   cardAmount: { color: colors.accent, fontSize: 16, fontWeight: "800", marginTop: 8 },
-  fab: { bottom: 24, left: 20, position: "absolute", right: 20 },
+  fab: { bottom: 92, left: 20, position: "absolute", right: 20 },
 });

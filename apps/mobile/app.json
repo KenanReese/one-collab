@@ -36,7 +36,13 @@
           "cameraPermission": "One Collab uses the camera to scan your collaborator's check-in QR code."
         }
       ],
-      "@stripe/stripe-react-native",
+      [
+        "@stripe/stripe-react-native",
+        {
+          "merchantIdentifier": "merchant.com.onecollab",
+          "enableGooglePay": true
+        }
+      ],
       "expo-web-browser"
     ]
   }

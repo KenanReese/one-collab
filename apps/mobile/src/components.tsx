@@ -1,6 +1,7 @@
 import React from "react";
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -9,6 +10,36 @@ import {
   View,
 } from "react-native";
 import { colors, statusColors } from "./theme";
+import { absUrl } from "./api";
+
+export function Avatar({
+  user,
+  size = 40,
+}: {
+  user: { name: string; avatarUrl?: string | null };
+  size?: number;
+}) {
+  const url = absUrl(user.avatarUrl);
+  if (url) {
+    return <Image source={{ uri: url }} style={{ borderRadius: size / 2, height: size, width: size }} />;
+  }
+  return (
+    <View
+      style={{
+        alignItems: "center",
+        backgroundColor: colors.accentDark,
+        borderRadius: size / 2,
+        height: size,
+        justifyContent: "center",
+        width: size,
+      }}
+    >
+      <Text style={{ color: colors.accent, fontSize: size * 0.42, fontWeight: "800" }}>
+        {(user.name ?? "?").trim().charAt(0).toUpperCase()}
+      </Text>
+    </View>
+  );
+}
 
 export function Button({
   title,

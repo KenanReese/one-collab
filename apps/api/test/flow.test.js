@@ -26,6 +26,7 @@ test.before(async () => {
     password: "test",
     port: PG_PORT,
     persistent: false,
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
   });
   await epg.initialise();
   await epg.start();
@@ -233,6 +234,86 @@ test("strangers cannot access someone else's collab", async () => {
 
   const noAuth = await api(`/api/collabs/${body.collab.id}`);
   assert.equal(noAuth.status, 401);
+});
+
+test("social: profiles, posts, follows, and messaging", async () => {
+  await reset();
+
+  const ava = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Ava Artist", email: "ava@social.com", password: "password-123" },
+  });
+  const pat = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Pat Promoter", email: "pat@social.com", password: "password-123" },
+  });
+
+  // Update bio + avatar (1x1 PNG).
+  const png =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const updated = await api("/api/users/me", {
+    method: "PATCH",
+    token: ava.body.token,
+    body: { bio: "Vocalist. Booked via OC.", avatarBase64: png },
+  });
+  assert.equal(updated.body.user.bio, "Vocalist. Booked via OC.");
+  assert.ok(updated.body.user.avatarUrl.startsWith("/uploads/"));
+
+  // Post a photo.
+  const post = await api("/api/posts", {
+    method: "POST",
+    token: ava.body.token,
+    body: { imageBase64: png, caption: "Studio night 🎙" },
+  });
+  assert.equal(post.status, 201);
+  assert.equal(post.body.post.caption, "Studio night 🎙");
+
+  // Pat sees it in the feed and follows Ava.
+  const feed = await api("/api/feed", { token: pat.body.token });
+  assert.equal(feed.body.posts.length, 1);
+  assert.equal(feed.body.posts[0].user.name, "Ava Artist");
+  assert.equal(feed.body.posts[0].isFollowing, false);
+
+  const followed = await api(`/api/profiles/${ava.body.user.id}/follow`, {
+    method: "POST",
+    token: pat.body.token,
+  });
+  assert.equal(followed.body.isFollowing, true);
+  assert.equal(followed.body.followers, 1);
+  assert.equal(followed.body.postCount, 1);
+
+  // Search finds Ava.
+  const search = await api("/api/users/search?q=ava", { token: pat.body.token });
+  assert.equal(search.body.users.length, 1);
+
+  // DM thread both ways.
+  await api(`/api/messages/${ava.body.user.id}`, {
+    method: "POST",
+    token: pat.body.token,
+    body: { body: "Love your work — free Friday?" },
+  });
+  await api(`/api/messages/${pat.body.user.id}`, {
+    method: "POST",
+    token: ava.body.token,
+    body: { body: "Yes! Send the collab." },
+  });
+
+  const threadView = await api(`/api/messages/${pat.body.user.id}`, { token: ava.body.token });
+  assert.equal(threadView.body.messages.length, 2);
+  assert.equal(threadView.body.messages[0].mine, false);
+  assert.equal(threadView.body.messages[1].mine, true);
+
+  const convos = await api("/api/messages", { token: pat.body.token });
+  assert.equal(convos.body.conversations.length, 1);
+  assert.equal(convos.body.conversations[0].user.name, "Ava Artist");
+  assert.equal(convos.body.conversations[0].lastMessage.body, "Yes! Send the collab.");
+
+  // Unfollow works.
+  const unfollowed = await api(`/api/profiles/${ava.body.user.id}/unfollow`, {
+    method: "POST",
+    token: pat.body.token,
+  });
+  assert.equal(unfollowed.body.isFollowing, false);
 });
 
 test("passwords are stored as bcrypt hashes, never plain text", async () => {
