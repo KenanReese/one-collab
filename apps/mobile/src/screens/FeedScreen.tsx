@@ -12,8 +12,10 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { absUrl, api, type Comment, type Post, type PublicUser, type ReactionKind } from "../api";
-import { Avatar, Card, ErrorBanner } from "../components";
+import { absUrl, api, type BuyTicketResult, type Comment, type OCEvent, type Post, type PublicUser, type ReactionKind } from "../api";
+import { useStripe } from "@stripe/stripe-react-native";
+import { Avatar, Button, Card, ErrorBanner } from "../components";
+import { TicketQrModal } from "./EventScreens";
 import { colors } from "../theme";
 
 const REACTIONS: { kind: ReactionKind; emoji: string }[] = [
@@ -25,21 +27,30 @@ const REACTIONS: { kind: ReactionKind; emoji: string }[] = [
 export function FeedScreen({
   token,
   onOpenProfile,
+  onHostEvent,
+  onScanTickets,
 }: {
   token: string;
   onOpenProfile: (user: PublicUser) => void;
+  onHostEvent: () => void;
+  onScanTickets: (event: OCEvent) => void;
 }) {
   const [scope, setScope] = useState<"all" | "following">("all");
   const [posts, setPosts] = useState<Post[]>([]);
+  const [events, setEvents] = useState<OCEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [commentsFor, setCommentsFor] = useState<Post | null>(null);
+  const [ticketFor, setTicketFor] = useState<OCEvent | null>(null);
+  const [buyingId, setBuyingId] = useState<string | null>(null);
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const { posts } = await api.feed(token, scope);
+      const [{ posts }, { events }] = await Promise.all([api.feed(token, scope), api.events(token)]);
       setPosts(posts);
+      setEvents(events);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the feed.");
@@ -73,9 +84,50 @@ export function FeedScreen({
     }
   }
 
+  function applyEvent(updated: OCEvent) {
+    setEvents((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+  }
+
+  async function buyTicket(event: OCEvent) {
+    setBuyingId(event.id);
+    setError(null);
+    try {
+      const res: BuyTicketResult = await api.buyTicket(token, event.id);
+      if (res.paid) {
+        applyEvent(res.event);
+        setTicketFor(res.event);
+        return;
+      }
+      if (!res.clientSecret) throw new Error("Payment could not be started.");
+      const init = await initPaymentSheet({
+        paymentIntentClientSecret: res.clientSecret,
+        merchantDisplayName: "One Collab",
+        style: "alwaysDark",
+      });
+      if (init.error) throw new Error(init.error.message);
+      const sheet = await presentPaymentSheet();
+      if (sheet.error) {
+        if (sheet.error.code !== "Canceled") throw new Error(sheet.error.message);
+        return;
+      }
+      const confirmed = await api.confirmTicket(token, res.ticket.id);
+      applyEvent(confirmed.event);
+      setTicketFor(confirmed.event);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not buy the ticket.");
+    } finally {
+      setBuyingId(null);
+    }
+  }
+
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>One Collab</Text>
+      <View style={styles.headerRow}>
+        <Text style={styles.title}>One Collab</Text>
+        <Pressable onPress={onHostEvent}>
+          <Text style={styles.hostLink}>+ Host event</Text>
+        </Pressable>
+      </View>
       <View style={styles.scopeRow}>
         {(["all", "following"] as const).map((s) => (
           <Pressable
@@ -95,6 +147,57 @@ export function FeedScreen({
         keyExtractor={(p) => p.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
         contentContainerStyle={{ paddingBottom: 90 }}
+        ListHeaderComponent={
+          events.length > 0 ? (
+            <View style={{ marginBottom: 18 }}>
+              <Text style={styles.sectionTitle}>🎟️ Upcoming events</Text>
+              {events.map((ev) => (
+                <Card key={ev.id} style={{ marginBottom: 12, padding: 0, overflow: "hidden" }}>
+                  {ev.imageUrl && (
+                    <Image source={{ uri: absUrl(ev.imageUrl) ?? undefined }} style={styles.eventImage} />
+                  )}
+                  <View style={{ padding: 14 }}>
+                    <Text style={styles.eventTitle}>{ev.title}</Text>
+                    <Pressable onPress={() => onOpenProfile(ev.host)}>
+                      <Text style={styles.handle}>Hosted by {ev.host.name}</Text>
+                    </Pressable>
+                    <Text style={styles.eventMeta}>
+                      {new Date(ev.startsAt).toLocaleString()}
+                      {ev.location ? ` · ${ev.location}` : ""}
+                    </Text>
+                    <Text style={styles.eventPrice}>
+                      ${(ev.priceCents / 100).toFixed(0)} presale in-app
+                      {ev.gatePriceCents ? ` · $${(ev.gatePriceCents / 100).toFixed(0)} at the gate` : ""}
+                    </Text>
+                    <Text style={styles.eventMeta}>
+                      {ev.sold} going{ev.capacity ? ` · ${Math.max(ev.capacity - ev.sold, 0)} spots left` : ""}
+                    </Text>
+                    <View style={{ marginTop: 10 }}>
+                      {ev.isHost ? (
+                        <Button title="Scan tickets at the door" onPress={() => onScanTickets(ev)} variant="secondary" />
+                      ) : ev.myTicket && ev.myTicket.status !== "pending" ? (
+                        <Button
+                          title={ev.myTicket.status === "redeemed" ? "Scanned in ✓ · View ticket" : "View my ticket 🎟️"}
+                          onPress={() => setTicketFor(ev)}
+                          variant="secondary"
+                        />
+                      ) : ev.soldOut ? (
+                        <Button title="Sold out" onPress={() => {}} disabled variant="secondary" />
+                      ) : (
+                        <Button
+                          title={`Buy ticket · $${(ev.priceCents / 100).toFixed(2)}`}
+                          onPress={() => buyTicket(ev)}
+                          busy={buyingId === ev.id}
+                        />
+                      )}
+                    </View>
+                  </View>
+                </Card>
+              ))}
+              <Text style={styles.sectionTitle}>Latest posts</Text>
+            </View>
+          ) : undefined
+        }
         ListEmptyComponent={
           !refreshing ? (
             <Card style={{ alignItems: "center", paddingVertical: 40 }}>
@@ -159,6 +262,8 @@ export function FeedScreen({
           </View>
         )}
       />
+
+      {ticketFor && <TicketQrModal event={ticketFor} onClose={() => setTicketFor(null)} />}
 
       {commentsFor && (
         <CommentsSheet
@@ -276,7 +381,14 @@ function CommentsSheet({
 
 const styles = StyleSheet.create({
   container: { backgroundColor: colors.bg, flex: 1, paddingHorizontal: 16, paddingTop: 60 },
-  title: { color: colors.text, fontSize: 24, fontWeight: "900", marginBottom: 10 },
+  headerRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginBottom: 10 },
+  title: { color: colors.text, fontSize: 24, fontWeight: "900" },
+  hostLink: { color: colors.accent, fontSize: 14, fontWeight: "800" },
+  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: "800", marginBottom: 10 },
+  eventImage: { aspectRatio: 4 / 5, backgroundColor: colors.bg, width: "100%" },
+  eventTitle: { color: colors.text, fontSize: 17, fontWeight: "800" },
+  eventMeta: { color: colors.muted, fontSize: 12, marginTop: 3 },
+  eventPrice: { color: colors.accent, fontSize: 14, fontWeight: "800", marginTop: 6 },
   scopeRow: { flexDirection: "row", gap: 8, marginBottom: 14 },
   scopeBtn: {
     borderColor: colors.border,

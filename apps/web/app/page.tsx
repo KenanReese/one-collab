@@ -103,6 +103,11 @@ const features = [
     body: "Talk details in DMs, then turn the conversation into a protected booking with one tap — no switching apps, no sketchy deposits.",
   },
   {
+    icon: "🎟️",
+    title: "Event tickets & door scan",
+    body: "Hosts post events and sell presale tickets in-app ($25 now beats $30 at the gate). Fans show their QR ticket at the door — hosts scan them straight in.",
+  },
+  {
     icon: "🔔",
     title: "Schedule & notifications",
     body: "A calendar of every collab, plus push alerts for booking requests, messages, locked deposits, and the moment you get paid.",

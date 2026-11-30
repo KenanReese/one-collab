@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { StripeProvider } from "@stripe/stripe-react-native";
-import { api, session, type Collab, type PaymentsConfig, type PublicUser, type User } from "./src/api";
+import { api, session, type Collab, type OCEvent, type PaymentsConfig, type PublicUser, type User } from "./src/api";
 import { registerForPush } from "./src/notifications";
+import { CreateEventScreen, TicketScanScreen } from "./src/screens/EventScreens";
 import { colors } from "./src/theme";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
@@ -22,7 +23,9 @@ type Overlay =
   | { name: "scan"; collab: Collab }
   | { name: "new"; prefillEmail?: string }
   | { name: "chat"; user: PublicUser }
-  | { name: "user"; userId: string };
+  | { name: "user"; userId: string }
+  | { name: "createEvent" }
+  | { name: "ticketScan"; event: OCEvent };
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "feed", label: "Feed", icon: "▦" },
@@ -128,6 +131,8 @@ export default function App() {
         />
       )}
       {top.name === "chat" && <ChatScreen token={token} user={top.user} onBack={pop} />}
+      {top.name === "createEvent" && <CreateEventScreen token={token} onCreated={pop} onBack={pop} />}
+      {top.name === "ticketScan" && <TicketScanScreen token={token} event={top.event} onBack={pop} />}
       {top.name === "user" && (
         <UserProfileScreen
           token={token}
@@ -141,7 +146,12 @@ export default function App() {
   ) : (
     <>
       {tab === "feed" && (
-        <FeedScreen token={token} onOpenProfile={(user) => push({ name: "user", userId: user.id })} />
+        <FeedScreen
+          token={token}
+          onOpenProfile={(user) => push({ name: "user", userId: user.id })}
+          onHostEvent={() => push({ name: "createEvent" })}
+          onScanTickets={(event) => push({ name: "ticketScan", event })}
+        />
       )}
       {tab === "calendar" && (
         <CalendarScreen token={token} onOpenCollab={(collabId) => push({ name: "detail", collabId })} />

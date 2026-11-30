@@ -48,6 +48,21 @@ export const mockProvider = {
     return { refundId: null };
   },
 
+  /** Ticket purchase: instant wallet charge, host credited minus the platform fee. */
+  async chargeTicket({ ticket, host, buyer }) {
+    const updated = await store.adjustBalance(buyer.id, -ticket.price_cents);
+    if (!updated) {
+      throw store.httpError(402, "Insufficient wallet balance for this ticket. Top up your OC wallet.");
+    }
+    const fee = feeCents(ticket.price_cents);
+    await store.adjustBalance(host.id, ticket.price_cents - fee);
+    return { paid: true, meta: { provider: "mock", feeCents: fee } };
+  },
+
+  async confirmTicket({ ticket }) {
+    return { paid: ticket.status === "paid" || ticket.status === "redeemed", meta: { provider: "mock" } };
+  },
+
   async handleWebhook() {
     throw store.httpError(400, "Webhooks are not supported in demo mode.");
   },

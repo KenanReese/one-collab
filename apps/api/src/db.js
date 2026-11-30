@@ -107,6 +107,38 @@ CREATE INDEX IF NOT EXISTS comments_post_idx ON comments (post_id, created_at);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS push_token text;
 ALTER TABLE collabs ADD COLUMN IF NOT EXISTS dispute jsonb;
 
+CREATE TABLE IF NOT EXISTS events (
+  id uuid PRIMARY KEY,
+  host_id uuid NOT NULL REFERENCES users(id),
+  title text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  image_url text,
+  starts_at timestamptz NOT NULL,
+  location text NOT NULL DEFAULT '',
+  price_cents integer NOT NULL CHECK (price_cents > 0),
+  gate_price_cents integer,
+  capacity integer,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS events_starts_idx ON events (starts_at);
+
+CREATE TABLE IF NOT EXISTS tickets (
+  id uuid PRIMARY KEY,
+  event_id uuid NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  buyer_id uuid NOT NULL REFERENCES users(id),
+  price_cents integer NOT NULL,
+  status text NOT NULL DEFAULT 'pending',
+  qr_token text NOT NULL,
+  payment_intent_id text,
+  redeemed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (event_id, buyer_id)
+);
+
+CREATE INDEX IF NOT EXISTS tickets_event_idx ON tickets (event_id);
+CREATE INDEX IF NOT EXISTS tickets_buyer_idx ON tickets (buyer_id);
+
 CREATE TABLE IF NOT EXISTS follows (
   follower_id uuid NOT NULL REFERENCES users(id),
   followee_id uuid NOT NULL REFERENCES users(id),

@@ -138,6 +138,55 @@ export function createStripeProvider() {
       return { refundId: refund.id };
     },
 
+    /** Ticket purchase: PaymentIntent now; transfer to host on confirmation. */
+    async chargeTicket({ ticket, event, buyer }) {
+      if (ticket.payment_intent_id) {
+        const existing = await stripe.paymentIntents.retrieve(ticket.payment_intent_id);
+        if (existing.status === "succeeded") {
+          return { paid: true, meta: { provider: "stripe", paymentIntentId: existing.id } };
+        }
+        if (existing.status !== "canceled") {
+          return {
+            paid: false,
+            clientSecret: existing.client_secret,
+            meta: { provider: "stripe", paymentIntentId: existing.id },
+          };
+        }
+      }
+      const intent = await stripe.paymentIntents.create({
+        amount: ticket.price_cents,
+        currency: "usd",
+        automatic_payment_methods: { enabled: true },
+        transfer_group: `event_${event.id}`,
+        metadata: { ticketId: ticket.id, eventId: event.id, buyerId: buyer.id },
+      });
+      return {
+        paid: false,
+        clientSecret: intent.client_secret,
+        meta: { provider: "stripe", paymentIntentId: intent.id },
+      };
+    },
+
+    async confirmTicket({ ticket, host }) {
+      if (ticket.status === "paid" || ticket.status === "redeemed") {
+        return { paid: true, meta: { provider: "stripe" } };
+      }
+      if (!ticket.payment_intent_id) throw store.httpError(409, "No payment started for this ticket.");
+      const intent = await stripe.paymentIntents.retrieve(ticket.payment_intent_id);
+      if (intent.status !== "succeeded") return { paid: false, meta: { provider: "stripe" } };
+      if (!host.stripeAccountId) throw store.httpError(409, "The host hasn't finished payout setup.");
+      const fee = feeCents(ticket.price_cents);
+      await stripe.transfers.create({
+        amount: ticket.price_cents - fee,
+        currency: "usd",
+        destination: host.stripeAccountId,
+        source_transaction: typeof intent.latest_charge === "string" ? intent.latest_charge : intent.latest_charge?.id,
+        transfer_group: `event_${ticket.event_id}`,
+        metadata: { ticketId: ticket.id },
+      });
+      return { paid: true, meta: { provider: "stripe", paymentIntentId: intent.id, feeCents: fee } };
+    },
+
     /**
      * Webhook keeps collab status truthful even if the client disappears after paying.
      */

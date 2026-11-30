@@ -485,6 +485,106 @@ test("dispute resolved with release pays the collaborator", async () => {
   assert.equal(payeeAfter.body.user.balanceCents, 50000 + 10000 - 300); // minus 3% fee
 });
 
+test("events: host sells presale tickets, buyer gets QR, host scans at the door", async () => {
+  await reset();
+
+  const host = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Hank Host", email: "hank@x.com", password: "password-123" },
+  });
+  const fan = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Fiona Fan", email: "fiona@x.com", password: "password-123" },
+  });
+
+  // $25 presale, $30 at the gate, capacity 2.
+  const created = await api("/api/events", {
+    method: "POST",
+    token: host.body.token,
+    body: {
+      title: "Warehouse 9: NYE Party",
+      description: "Doors at 9.",
+      startsAt: "2026-12-31T21:00:00.000Z",
+      location: "Warehouse 9, Detroit",
+      priceCents: 2500,
+      gatePriceCents: 3000,
+      capacity: 2,
+    },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.event.priceCents, 2500);
+  assert.equal(created.body.event.gatePriceCents, 3000);
+  const eventId = created.body.event.id;
+
+  // Event shows up in the events list for others.
+  const list = await api("/api/events", { token: fan.body.token });
+  assert.equal(list.body.events.length, 1);
+  assert.equal(list.body.events[0].isHost, false);
+
+  // Fan buys a ticket from their wallet: $25 out, host gets $25 minus 3% fee.
+  const bought = await api(`/api/events/${eventId}/tickets`, { method: "POST", token: fan.body.token });
+  assert.equal(bought.status, 201);
+  assert.equal(bought.body.paid, true);
+  assert.equal(bought.body.ticket.status, "paid");
+  assert.ok(bought.body.ticket.qrToken);
+  assert.equal(bought.body.event.sold, 1);
+
+  const fanAfter = await api("/api/users/me", { token: fan.body.token });
+  assert.equal(fanAfter.body.user.balanceCents, 50000 - 2500);
+  const hostAfter = await api("/api/users/me", { token: host.body.token });
+  assert.equal(hostAfter.body.user.balanceCents, 50000 + 2500 - 75);
+
+  // Can't buy twice; host can't buy their own.
+  const dupe = await api(`/api/events/${eventId}/tickets`, { method: "POST", token: fan.body.token });
+  assert.equal(dupe.status, 409);
+  const own = await api(`/api/events/${eventId}/tickets`, { method: "POST", token: host.body.token });
+  assert.equal(own.status, 400);
+
+  // Only the host can scan tickets at the door.
+  const qr = bought.body.ticket.qrToken;
+  const notHost = await api(`/api/events/${eventId}/redeem`, {
+    method: "POST",
+    token: fan.body.token,
+    body: { token: qr },
+  });
+  assert.equal(notHost.status, 403);
+
+  const redeemed = await api(`/api/events/${eventId}/redeem`, {
+    method: "POST",
+    token: host.body.token,
+    body: { token: qr },
+  });
+  assert.equal(redeemed.status, 200);
+  assert.equal(redeemed.body.attendee.name, "Fiona Fan");
+  assert.equal(redeemed.body.ticket.status, "redeemed");
+
+  // Double scan is rejected (stops ticket sharing).
+  const rescan = await api(`/api/events/${eventId}/redeem`, {
+    method: "POST",
+    token: host.body.token,
+    body: { token: qr },
+  });
+  assert.equal(rescan.status, 409);
+
+  // Capacity enforced: one more buyer fills it, the next is turned away.
+  const fan2 = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Gus", email: "gus@x.com", password: "password-123" },
+  });
+  await api(`/api/events/${eventId}/tickets`, { method: "POST", token: fan2.body.token });
+  const fan3 = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Ivy", email: "ivy@x.com", password: "password-123" },
+  });
+  const soldOut = await api(`/api/events/${eventId}/tickets`, { method: "POST", token: fan3.body.token });
+  assert.equal(soldOut.status, 409);
+
+  // Buyer sees the ticket in their tickets list.
+  const myTickets = await api("/api/tickets", { token: fan.body.token });
+  assert.equal(myTickets.body.tickets.length, 1);
+  assert.equal(myTickets.body.tickets[0].event.title, "Warehouse 9: NYE Party");
+});
+
 test("passwords are stored as bcrypt hashes, never plain text", async () => {
   await reset();
 

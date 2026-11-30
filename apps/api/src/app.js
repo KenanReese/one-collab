@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import * as store from "./store.js";
 import * as social from "./social.js";
+import * as events from "./events.js";
 import { sendPush } from "./push.js";
 import { signToken, verifyToken, verifyPassword } from "./auth.js";
 import { createPaymentProvider } from "./payments/index.js";
@@ -288,6 +289,110 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       res.json(await payments.accountSession(req.user));
+    })
+  );
+
+  // ---------- events & tickets ----------
+
+  app.post(
+    "/api/events",
+    auth,
+    wrap(async (req, res) => {
+      // Hosts collect money, so they need somewhere for it to go.
+      const status = await payments.accountStatus(req.user);
+      if (!status.payoutsEnabled) {
+        throw store.httpError(409, "Finish payout setup before selling tickets.");
+      }
+      const { title, description, imageBase64, imageUrl, startsAt, location, priceCents, gatePriceCents, capacity } =
+        req.body ?? {};
+      const url = imageBase64 ? social.saveImage(imageBase64).url : imageUrl ?? null;
+      const event = await events.createEvent(req.user, {
+        title,
+        description,
+        imageUrl: url,
+        startsAt,
+        location,
+        priceCents: Number(priceCents),
+        gatePriceCents: gatePriceCents != null ? Number(gatePriceCents) : null,
+        capacity: capacity != null ? Number(capacity) : null,
+      });
+      res.status(201).json({ event });
+    })
+  );
+
+  app.get(
+    "/api/events",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ events: await events.listEvents(req.user.id) });
+    })
+  );
+
+  app.get(
+    "/api/events/:id",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ event: await events.getEvent(req.params.id, req.user.id) });
+    })
+  );
+
+  app.post(
+    "/api/events/:id/tickets",
+    auth,
+    wrap(async (req, res) => {
+      const event = await events.getEvent(req.params.id, req.user.id);
+      let ticket = await events.createPendingTicket(event, req.user);
+      const host = await store.getUser(event.host.id);
+      const result = await payments.chargeTicket({ ticket, event, host, buyer: req.user });
+      if (result.meta?.paymentIntentId) {
+        await events.setTicketPaymentIntent(ticket.id, result.meta.paymentIntentId);
+      }
+      if (result.paid) {
+        ticket = (await events.markTicketPaid(ticket.id, result.meta)) ?? ticket;
+        sendPush(host, "Ticket sold 🎟️", `${req.user.name} bought a ${money(ticket.price_cents)} ticket to “${event.title}”.`, { eventId: event.id });
+      }
+      res.status(201).json({
+        paid: result.paid,
+        clientSecret: result.clientSecret ?? null,
+        publishableKey: payments.config().publishableKey,
+        ticket: events.ticketView(ticket),
+        event: await events.getEvent(event.id, req.user.id),
+      });
+    })
+  );
+
+  app.post(
+    "/api/tickets/:id/confirm",
+    auth,
+    wrap(async (req, res) => {
+      const ticket = await events.getTicket(req.params.id);
+      if (!ticket || ticket.buyer_id !== req.user.id) throw store.httpError(404, "Ticket not found.");
+      const event = await events.getEvent(ticket.event_id, req.user.id);
+      const host = await store.getUser(event.host.id);
+      const result = await payments.confirmTicket({ ticket, event, host });
+      if (!result.paid) throw store.httpError(402, "Payment hasn't completed yet.");
+      const updated = (await events.markTicketPaid(ticket.id, result.meta)) ?? ticket;
+      if (updated.status === "paid" && ticket.status === "pending") {
+        sendPush(host, "Ticket sold 🎟️", `${req.user.name} bought a ${money(ticket.price_cents)} ticket to “${event.title}”.`, { eventId: event.id });
+      }
+      res.json({ paid: true, ticket: events.ticketView(updated), event: await events.getEvent(event.id, req.user.id) });
+    })
+  );
+
+  app.get(
+    "/api/tickets",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ tickets: await events.myTickets(req.user.id) });
+    })
+  );
+
+  app.post(
+    "/api/events/:id/redeem",
+    auth,
+    wrap(async (req, res) => {
+      const result = await events.redeemTicket(req.user, req.params.id, req.body?.token);
+      res.json(result);
     })
   );
 

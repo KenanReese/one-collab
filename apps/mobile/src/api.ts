@@ -95,6 +95,43 @@ export type Conversation = {
 
 export type HistoryEvent = { type: string; userId: string; note: string; at: string };
 
+export type Ticket = {
+  id: string;
+  eventId: string;
+  priceCents: number;
+  status: "pending" | "paid" | "redeemed" | "refunded";
+  qrToken: string | null;
+  redeemedAt: string | null;
+  createdAt: string;
+  event?: { id: string; title: string; startsAt: string; location: string };
+};
+
+export type OCEvent = {
+  id: string;
+  title: string;
+  description: string;
+  imageUrl: string | null;
+  startsAt: string;
+  location: string;
+  priceCents: number;
+  gatePriceCents: number | null;
+  capacity: number | null;
+  sold: number;
+  soldOut: boolean;
+  isHost: boolean;
+  host: PublicUser;
+  myTicket: Ticket | null;
+  createdAt: string;
+};
+
+export type BuyTicketResult = {
+  paid: boolean;
+  clientSecret: string | null;
+  publishableKey: string | null;
+  ticket: Ticket;
+  event: OCEvent;
+};
+
 export type Dispute = {
   openedBy: string;
   reason: string;
@@ -232,6 +269,36 @@ export const api = {
     request<{ collab: Collab }>(`/api/collabs/${id}/dispute/withdraw`, { method: "POST", token }),
   resolveDispute: (token: string, id: string, outcome: "refund" | "release") =>
     request<{ collab: Collab }>(`/api/collabs/${id}/dispute/resolve`, { method: "POST", token, body: { outcome } }),
+
+  // ---- events & tickets ----
+  events: (token: string) => request<{ events: OCEvent[] }>("/api/events", { token }),
+  createEvent: (
+    token: string,
+    body: {
+      title: string;
+      description?: string;
+      imageBase64?: string;
+      startsAt: string;
+      location?: string;
+      priceCents: number;
+      gatePriceCents?: number | null;
+      capacity?: number | null;
+    }
+  ) => request<{ event: OCEvent }>("/api/events", { method: "POST", token, body }),
+  buyTicket: (token: string, eventId: string) =>
+    request<BuyTicketResult>(`/api/events/${eventId}/tickets`, { method: "POST", token }),
+  confirmTicket: (token: string, ticketId: string) =>
+    request<{ paid: boolean; ticket: Ticket; event: OCEvent }>(`/api/tickets/${ticketId}/confirm`, {
+      method: "POST",
+      token,
+    }),
+  myTickets: (token: string) => request<{ tickets: Ticket[] }>("/api/tickets", { token }),
+  redeemTicket: (token: string, eventId: string, qrToken: string) =>
+    request<{ ticket: Ticket; attendee: PublicUser }>(`/api/events/${eventId}/redeem`, {
+      method: "POST",
+      token,
+      body: { token: qrToken },
+    }),
   createPost: (token: string, body: { imageBase64: string; caption?: string }) =>
     request<{ post: Post }>("/api/posts", { method: "POST", token, body }),
   deletePost: (token: string, id: string) =>
