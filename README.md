@@ -64,7 +64,9 @@ The API ships with a **payment provider abstraction** (`apps/api/src/payments/`)
   - "Lock deposit" creates a **PaymentIntent**; funds land in the platform balance (escrow).
   - Both QR check-ins → **Transfer** to the payee's Express account, minus the **3% OC platform fee** (`PLATFORM_FEE_PCT`).
   - Cancel → **Refund** to the payer's card.
-  - Payees onboard once through Stripe-hosted KYC (opened in-app); OC never touches bank details.
+  - Payees onboard once through Stripe's KYC flow — **embedded directly in the web dashboard**
+    (Connect embedded components; no redirect) or an in-app browser sheet on mobile. OC never
+    touches bank details.
 
 ### Setup
 

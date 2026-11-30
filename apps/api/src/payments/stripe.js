@@ -59,6 +59,21 @@ export function createStripeProvider() {
       return { url: link.url };
     },
 
+    /**
+     * Account Session for Connect embedded components — lets the payout
+     * onboarding form render inside OC's own pages instead of a redirect.
+     */
+    async accountSession(user) {
+      const accountId = await ensureAccount(user);
+      const accountSession = await stripe.accountSessions.create({
+        account: accountId,
+        components: {
+          account_onboarding: { enabled: true },
+        },
+      });
+      return { clientSecret: accountSession.client_secret };
+    },
+
     async beginFunding({ collab, payer }) {
       // Reuse an in-flight PaymentIntent so abandoned checkouts can resume.
       if (collab.payment.paymentIntentId) {

@@ -104,6 +104,14 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     })
   );
 
+  app.post(
+    "/api/payments/account-session",
+    auth,
+    wrap(async (req, res) => {
+      res.json(await payments.accountSession(req.user));
+    })
+  );
+
   // ---------- collabs ----------
 
   app.post(

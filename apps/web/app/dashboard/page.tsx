@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import { Nav, Footer } from "@/components/chrome";
 import { CheckoutModal } from "@/components/checkout";
+import { PayoutOnboardingModal } from "@/components/payout-onboarding";
 
 const statusStyles: Record<Collab["status"], string> = {
   proposed: "bg-amber-400/15 text-amber-300 border-amber-400/30",
@@ -34,6 +35,7 @@ export default function DashboardPage() {
   const [checkout, setCheckout] = useState<{ clientSecret: string; publishableKey: string; collab: Collab } | null>(
     null
   );
+  const [onboarding, setOnboarding] = useState(false);
 
   const refresh = useCallback(async () => {
     const token = session.token;
@@ -105,15 +107,9 @@ export default function DashboardPage() {
     await refresh();
   }
 
-  async function setUpPayouts() {
-    const token = session.token;
-    if (!token) return;
-    try {
-      const { url } = await api.connectPayouts(token, window.location.href);
-      window.location.href = url;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start payout setup.");
-    }
+  function setUpPayouts() {
+    // Embedded onboarding — the Stripe KYC form renders inside this page.
+    setOnboarding(true);
   }
 
   function logout() {
@@ -249,6 +245,16 @@ export default function DashboardPage() {
             title={checkout.collab.title}
             onSuccess={() => confirmFunding(checkout.collab.id)}
             onClose={() => setCheckout(null)}
+          />
+        )}
+
+        {onboarding && payConfig?.publishableKey && (
+          <PayoutOnboardingModal
+            publishableKey={payConfig.publishableKey}
+            onExit={() => {
+              setOnboarding(false);
+              refresh();
+            }}
           />
         )}
       </main>

@@ -21,6 +21,10 @@ export const mockProvider = {
     throw store.httpError(400, "Payout onboarding isn't needed in demo mode.");
   },
 
+  async accountSession() {
+    throw store.httpError(400, "Payout onboarding isn't needed in demo mode.");
+  },
+
   async beginFunding({ collab, payer }) {
     if (payer.balanceCents < collab.amountCents) {
       throw store.httpError(402, "Insufficient wallet balance to lock this collab. Top up your OC wallet.");

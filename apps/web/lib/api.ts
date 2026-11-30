@@ -110,6 +110,8 @@ export const api = {
   payoutStatus: (token: string) => request<PayoutStatus>("/api/payments/status", { token }),
   connectPayouts: (token: string, returnUrl: string) =>
     request<{ url: string }>("/api/payments/connect", { method: "POST", token, body: { returnUrl } }),
+  accountSession: (token: string) =>
+    request<{ clientSecret: string }>("/api/payments/account-session", { method: "POST", token }),
 };
 
 export const session = {
