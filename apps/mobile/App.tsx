@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, View } from "react-native";
-import { session, type Collab } from "./src/api";
+import { StripeProvider } from "@stripe/stripe-react-native";
+import { api, session, type Collab, type PaymentsConfig } from "./src/api";
 import { colors } from "./src/theme";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
@@ -19,10 +20,12 @@ export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [booted, setBooted] = useState(false);
   const [route, setRoute] = useState<Route>({ name: "home" });
+  const [payConfig, setPayConfig] = useState<PaymentsConfig | null>(null);
 
   useEffect(() => {
-    session.load().then((stored) => {
+    Promise.all([session.load(), api.paymentsConfig().catch(() => null)]).then(([stored, config]) => {
       setToken(stored);
+      setPayConfig(config);
       setBooted(true);
     });
   }, []);
@@ -35,21 +38,17 @@ export default function App() {
     );
   }
 
-  if (!token) {
-    return (
-      <>
-        <StatusBar style="light" />
-        <AuthScreen
-          onSignedIn={(t) => {
-            setToken(t);
-            setRoute({ name: "home" });
-          }}
-        />
-      </>
-    );
-  }
-
-  return (
+  const content = !token ? (
+    <>
+      <StatusBar style="light" />
+      <AuthScreen
+        onSignedIn={(t) => {
+          setToken(t);
+          setRoute({ name: "home" });
+        }}
+      />
+    </>
+  ) : (
     <View style={{ backgroundColor: colors.bg, flex: 1 }}>
       <StatusBar style="light" />
       {route.name === "home" && (
@@ -85,4 +84,14 @@ export default function App() {
       )}
     </View>
   );
+
+  // Card entry stays fully in-app via Stripe's PaymentSheet when real payments are configured.
+  if (payConfig?.provider === "stripe" && payConfig.publishableKey) {
+    return (
+      <StripeProvider publishableKey={payConfig.publishableKey} merchantIdentifier="merchant.com.onecollab">
+        {content}
+      </StripeProvider>
+    );
+  }
+  return content;
 }

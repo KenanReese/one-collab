@@ -2,8 +2,18 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, session, money, type Collab, type User, ApiError } from "@/lib/api";
+import {
+  api,
+  session,
+  money,
+  type Collab,
+  type User,
+  type PaymentsConfig,
+  type PayoutStatus,
+  ApiError,
+} from "@/lib/api";
 import { Nav, Footer } from "@/components/chrome";
+import { CheckoutModal } from "@/components/checkout";
 
 const statusStyles: Record<Collab["status"], string> = {
   proposed: "bg-amber-400/15 text-amber-300 border-amber-400/30",
@@ -19,6 +29,11 @@ export default function DashboardPage() {
   const [collabs, setCollabs] = useState<Collab[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [payConfig, setPayConfig] = useState<PaymentsConfig | null>(null);
+  const [payoutStatus, setPayoutStatus] = useState<PayoutStatus | null>(null);
+  const [checkout, setCheckout] = useState<{ clientSecret: string; publishableKey: string; collab: Collab } | null>(
+    null
+  );
 
   const refresh = useCallback(async () => {
     const token = session.token;
@@ -27,9 +42,16 @@ export default function DashboardPage() {
       return;
     }
     try {
-      const [{ user }, { collabs }] = await Promise.all([api.me(token), api.collabs(token)]);
+      const [{ user }, { collabs }, config, status] = await Promise.all([
+        api.me(token),
+        api.collabs(token),
+        api.paymentsConfig(),
+        api.payoutStatus(token),
+      ]);
       setUser(user);
       setCollabs(collabs);
+      setPayConfig(config);
+      setPayoutStatus(status);
       setError(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -45,7 +67,7 @@ export default function DashboardPage() {
     refresh();
   }, [refresh]);
 
-  async function act(id: string, action: "accept" | "fund" | "cancel") {
+  async function act(id: string, action: "accept" | "cancel") {
     const token = session.token;
     if (!token) return;
     try {
@@ -53,6 +75,44 @@ export default function DashboardPage() {
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed.");
+    }
+  }
+
+  async function fund(collab: Collab) {
+    const token = session.token;
+    if (!token) return;
+    try {
+      const result = await api.fund(token, collab.id);
+      if (result.funded) {
+        await refresh();
+      } else if (result.clientSecret && result.publishableKey) {
+        setCheckout({ clientSecret: result.clientSecret, publishableKey: result.publishableKey, collab });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start the payment.");
+    }
+  }
+
+  async function confirmFunding(collabId: string) {
+    const token = session.token;
+    if (!token) return;
+    try {
+      await api.fundConfirm(token, collabId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Payment confirmation failed.");
+    }
+    setCheckout(null);
+    await refresh();
+  }
+
+  async function setUpPayouts() {
+    const token = session.token;
+    if (!token) return;
+    try {
+      const { url } = await api.connectPayouts(token, window.location.href);
+      window.location.href = url;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start payout setup.");
     }
   }
 
@@ -96,6 +156,23 @@ export default function DashboardPage() {
           <p className="mt-6 rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">
             {error}
           </p>
+        )}
+
+        {payConfig?.provider === "stripe" && payoutStatus && !payoutStatus.payoutsEnabled && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-5">
+            <div>
+              <p className="font-semibold text-amber-200">Set up payouts to get paid</p>
+              <p className="mt-1 text-sm text-amber-200/70">
+                Connect your bank details (takes ~2 minutes) so collab payments have somewhere to land.
+              </p>
+            </div>
+            <button
+              onClick={setUpPayouts}
+              className="rounded-xl bg-amber-400 px-5 py-2.5 font-semibold text-zinc-950 transition hover:bg-amber-300"
+            >
+              Set up payouts
+            </button>
+          </div>
         )}
 
         {showForm && (
@@ -142,7 +219,7 @@ export default function DashboardPage() {
                     <ActionButton onClick={() => act(c.id, "accept")}>Accept</ActionButton>
                   )}
                   {c.status === "accepted" && c.role === "payer" && (
-                    <ActionButton onClick={() => act(c.id, "fund")}>Lock deposit</ActionButton>
+                    <ActionButton onClick={() => fund(c)}>Lock deposit</ActionButton>
                   )}
                   {["proposed", "accepted", "funded"].includes(c.status) && (
                     <button
@@ -163,6 +240,17 @@ export default function DashboardPage() {
             </article>
           ))}
         </section>
+
+        {checkout && (
+          <CheckoutModal
+            clientSecret={checkout.clientSecret}
+            publishableKey={checkout.publishableKey}
+            amountCents={checkout.collab.amountCents}
+            title={checkout.collab.title}
+            onSuccess={() => confirmFunding(checkout.collab.id)}
+            onClose={() => setCheckout(null)}
+          />
+        )}
       </main>
       <Footer />
     </div>

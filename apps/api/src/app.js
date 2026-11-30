@@ -1,10 +1,24 @@
 import express from "express";
 import cors from "cors";
 import * as store from "./store.js";
+import { createPaymentProvider } from "./payments/index.js";
+import { feePct } from "./payments/fees.js";
 
-export function createApp() {
+export function createApp({ payments = createPaymentProvider() } = {}) {
   const app = express();
   app.use(cors());
+
+  // Stripe webhooks need the raw body for signature verification — mount before express.json().
+  app.post("/api/webhooks/stripe", express.raw({ type: "application/json" }), async (req, res) => {
+    try {
+      const result = await payments.handleWebhook(req.body, req.headers["stripe-signature"]);
+      res.json(result);
+    } catch (err) {
+      console.error("Webhook error:", err.message);
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   app.use(express.json());
 
   // ---------- helpers ----------
@@ -62,6 +76,36 @@ export function createApp() {
 
   app.get("/api/users/me", auth, (req, res) => res.json({ user: me(req.user) }));
 
+  // ---------- payments ----------
+
+  app.get("/api/payments/config", (_req, res) => {
+    res.json({ ...payments.config(), platformFeePct: feePct() });
+  });
+
+  app.get(
+    "/api/payments/status",
+    auth,
+    wrap(async (req, res) => {
+      res.json(await payments.accountStatus(req.user));
+    })
+  );
+
+  app.post(
+    "/api/payments/connect",
+    auth,
+    wrap(async (req, res) => {
+      const { returnUrl, refreshUrl } = req.body ?? {};
+      const base = process.env.WEB_BASE_URL ?? "http://localhost:3000";
+      const link = await payments.onboardingLink(req.user, {
+        returnUrl: returnUrl ?? `${base}/dashboard?connect=return`,
+        refreshUrl: refreshUrl ?? `${base}/dashboard?connect=refresh`,
+      });
+      res.json(link);
+    })
+  );
+
+  // ---------- collabs ----------
+
   app.post(
     "/api/collabs",
     auth,
@@ -97,7 +141,12 @@ export function createApp() {
     "/api/collabs/:id/accept",
     auth,
     loadCollab,
-    wrap((req, res) => {
+    wrap(async (req, res) => {
+      // With real payments the payee must be able to receive the payout before committing.
+      const status = await payments.accountStatus(req.user);
+      if (!status.payoutsEnabled) {
+        throw store.httpError(409, "Finish payout setup before accepting so the money has somewhere to go.");
+      }
       res.json({ collab: store.collabView(store.acceptCollab(req.collab, req.user), req.user) });
     })
   );
@@ -106,8 +155,36 @@ export function createApp() {
     "/api/collabs/:id/fund",
     auth,
     loadCollab,
-    wrap((req, res) => {
-      res.json({ collab: store.collabView(store.fundCollab(req.collab, req.user), req.user) });
+    wrap(async (req, res) => {
+      store.assertCanFund(req.collab, req.user);
+      const result = await payments.beginFunding({ collab: req.collab, payer: req.user });
+      if (result.funded) {
+        store.markFunded(req.collab, req.user, result.meta);
+      }
+      res.json({
+        funded: result.funded,
+        clientSecret: result.clientSecret ?? null,
+        publishableKey: payments.config().publishableKey,
+        collab: store.collabView(req.collab, req.user),
+      });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/fund/confirm",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      if (req.collab.status !== "funded") {
+        store.assertCanFund(req.collab, req.user);
+        const result = await payments.confirmFunding({ collab: req.collab, payer: req.user });
+        if (result.funded) {
+          store.markFunded(req.collab, req.user, result.meta);
+        } else {
+          throw store.httpError(402, "Payment hasn't completed yet.");
+        }
+      }
+      res.json({ funded: true, collab: store.collabView(req.collab, req.user) });
     })
   );
 
@@ -115,10 +192,16 @@ export function createApp() {
     "/api/collabs/:id/checkin",
     auth,
     loadCollab,
-    wrap((req, res) => {
+    wrap(async (req, res) => {
       const { token } = req.body ?? {};
       if (!token) throw store.httpError(400, "Scanned token is required.");
-      res.json({ collab: store.collabView(store.checkIn(req.collab, req.user, token), req.user) });
+      const { collab, bothPresent } = store.recordCheckIn(req.collab, req.user, token);
+      if (bothPresent && collab.status === "funded") {
+        const payee = store.getUser(collab.payeeId);
+        const result = await payments.release({ collab, payee });
+        store.markReleased(collab, result);
+      }
+      res.json({ collab: store.collabView(collab, req.user) });
     })
   );
 
@@ -126,8 +209,15 @@ export function createApp() {
     "/api/collabs/:id/cancel",
     auth,
     loadCollab,
-    wrap((req, res) => {
-      res.json({ collab: store.collabView(store.cancelCollab(req.collab, req.user), req.user) });
+    wrap(async (req, res) => {
+      store.assertCanCancel(req.collab, req.user);
+      let refundMeta = { refunded: false };
+      if (req.collab.payment.heldCents > 0) {
+        const payer = store.getUser(req.collab.payerId);
+        const { refundId } = await payments.refund({ collab: req.collab, payer });
+        refundMeta = { refunded: true, refundId };
+      }
+      res.json({ collab: store.collabView(store.markCancelled(req.collab, req.user, refundMeta), req.user) });
     })
   );
 

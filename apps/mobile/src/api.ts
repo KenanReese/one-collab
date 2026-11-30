@@ -44,9 +44,35 @@ export type Collab = {
   payee: { id: string; name: string; email: string };
   checkins: { payer: string | null; payee: string | null };
   myCheckinToken: string | null;
-  payment: { heldCents: number; releasedAt: string | null; refundedAt: string | null };
+  payment: {
+    provider: string | null;
+    heldCents: number;
+    releasedAt: string | null;
+    refundedAt: string | null;
+    feeCents: number;
+  };
   createdAt: string;
   history: HistoryEvent[];
+};
+
+export type PaymentsConfig = {
+  provider: "mock" | "stripe";
+  publishableKey: string | null;
+  platformFeePct: number;
+};
+
+export type PayoutStatus = {
+  provider: "mock" | "stripe";
+  ready: boolean;
+  payoutsEnabled: boolean;
+  detailsSubmitted: boolean;
+};
+
+export type FundResult = {
+  funded: boolean;
+  clientSecret: string | null;
+  publishableKey: string | null;
+  collab: Collab;
 };
 
 export class ApiError extends Error {
@@ -99,8 +125,16 @@ export const api = {
       location?: string;
     }
   ) => request<{ collab: Collab }>("/api/collabs", { method: "POST", token, body }),
-  action: (token: string, id: string, action: "accept" | "fund" | "cancel") =>
+  action: (token: string, id: string, action: "accept" | "cancel") =>
     request<{ collab: Collab }>(`/api/collabs/${id}/${action}`, { method: "POST", token }),
+  fund: (token: string, id: string) =>
+    request<FundResult>(`/api/collabs/${id}/fund`, { method: "POST", token }),
+  fundConfirm: (token: string, id: string) =>
+    request<{ funded: boolean; collab: Collab }>(`/api/collabs/${id}/fund/confirm`, { method: "POST", token }),
+  paymentsConfig: () => request<PaymentsConfig>("/api/payments/config"),
+  payoutStatus: (token: string) => request<PayoutStatus>("/api/payments/status", { token }),
+  connectPayouts: (token: string) =>
+    request<{ url: string }>("/api/payments/connect", { method: "POST", token, body: {} }),
   checkin: (token: string, id: string, scannedToken: string) =>
     request<{ collab: Collab }>(`/api/collabs/${id}/checkin`, {
       method: "POST",

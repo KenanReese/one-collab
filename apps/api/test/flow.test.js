@@ -99,7 +99,7 @@ test("full collab lifecycle: register, propose, accept, fund, dual check-in, pay
   assert.equal(first.body.collab.status, "funded");
   assert.ok(first.body.collab.checkins.payer);
 
-  // Artist scans promoter's QR; both present -> payment releases.
+  // Artist scans promoter's QR; both present -> payment releases minus the 3% platform fee.
   const second = await api(`/api/collabs/${id}/checkin`, {
     method: "POST",
     token: artist.body.token,
@@ -108,9 +108,10 @@ test("full collab lifecycle: register, propose, accept, fund, dual check-in, pay
   assert.equal(second.body.collab.status, "completed");
   assert.ok(second.body.collab.payment.releasedAt);
   assert.equal(second.body.collab.payment.heldCents, 0);
+  assert.equal(second.body.collab.payment.feeCents, 900);
 
   const artistAfter = await api("/api/users/me", { token: artist.body.token });
-  assert.equal(artistAfter.body.user.balanceCents, 80000);
+  assert.equal(artistAfter.body.user.balanceCents, 50000 + 30000 - 900);
 });
 
 test("cancelling a funded collab refunds the payer", async () => {

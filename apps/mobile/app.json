@@ -15,7 +15,9 @@
       }
     },
     "android": {
-      "permissions": ["CAMERA"],
+      "permissions": [
+        "CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#09090b",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -33,7 +35,9 @@
         {
           "cameraPermission": "One Collab uses the camera to scan your collaborator's check-in QR code."
         }
-      ]
+      ],
+      "@stripe/stripe-react-native",
+      "expo-web-browser"
     ]
   }
 }

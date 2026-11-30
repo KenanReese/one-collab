@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
-import { api, money, type Collab } from "../api";
+import { useStripe } from "@stripe/stripe-react-native";
+import * as WebBrowser from "expo-web-browser";
+import { api, money, type Collab, type PayoutStatus } from "../api";
 import { Button, Card, ErrorBanner, StatusChip } from "../components";
 import { colors } from "../theme";
 
@@ -20,6 +22,8 @@ export function CollabDetailScreen({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showQr, setShowQr] = useState(false);
+  const [payoutStatus, setPayoutStatus] = useState<PayoutStatus | null>(null);
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const refresh = useCallback(async () => {
     try {
@@ -32,12 +36,13 @@ export function CollabDetailScreen({
 
   useEffect(() => {
     refresh();
+    api.payoutStatus(token).then(setPayoutStatus).catch(() => null);
     // Poll while waiting for the other party's check-in so the payout shows up live.
     const interval = setInterval(refresh, 5000);
     return () => clearInterval(interval);
-  }, [refresh]);
+  }, [refresh, token]);
 
-  async function act(action: "accept" | "fund" | "cancel") {
+  async function act(action: "accept" | "cancel") {
     setError(null);
     setBusy(true);
     try {
@@ -47,6 +52,49 @@ export function CollabDetailScreen({
       setError(err instanceof Error ? err.message : "Action failed.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function fund() {
+    setError(null);
+    setBusy(true);
+    try {
+      const result = await api.fund(token, collabId);
+      if (result.funded) {
+        setCollab(result.collab);
+        return;
+      }
+      if (!result.clientSecret) throw new Error("Payment could not be started.");
+      // Real card entry, fully in-app via Stripe PaymentSheet.
+      const init = await initPaymentSheet({
+        paymentIntentClientSecret: result.clientSecret,
+        merchantDisplayName: "One Collab",
+        style: "alwaysDark",
+      });
+      if (init.error) throw new Error(init.error.message);
+      const sheet = await presentPaymentSheet();
+      if (sheet.error) {
+        if (sheet.error.code !== "Canceled") throw new Error(sheet.error.message);
+        return;
+      }
+      const confirmed = await api.fundConfirm(token, collabId);
+      setCollab(confirmed.collab);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Payment failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setUpPayouts() {
+    setError(null);
+    try {
+      const { url } = await api.connectPayouts(token);
+      await WebBrowser.openBrowserAsync(url);
+      const status = await api.payoutStatus(token);
+      setPayoutStatus(status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start payout setup.");
     }
   }
 
@@ -94,13 +142,26 @@ export function CollabDetailScreen({
       {/* Lifecycle actions */}
       <View style={{ gap: 10, marginTop: 16 }}>
         {collab.status === "proposed" && collab.role === "payee" && (
-          <Button title="Accept collab" onPress={() => act("accept")} busy={busy} />
+          <>
+            {payoutStatus && !payoutStatus.payoutsEnabled && (
+              <Card style={{ borderColor: colors.warning }}>
+                <Text style={styles.checkinTitle}>Set up payouts first</Text>
+                <Text style={styles.hint}>
+                  Connect your bank details (~2 minutes) so the payment has somewhere to land when you scan in.
+                </Text>
+                <View style={{ marginTop: 12 }}>
+                  <Button title="Set up payouts" onPress={setUpPayouts} variant="secondary" />
+                </View>
+              </Card>
+            )}
+            <Button title="Accept collab" onPress={() => act("accept")} busy={busy} />
+          </>
         )}
         {collab.status === "proposed" && collab.role === "payer" && (
           <Text style={styles.hint}>Waiting for {other.name} to accept…</Text>
         )}
         {collab.status === "accepted" && collab.role === "payer" && (
-          <Button title={`Lock ${money(collab.amountCents)} deposit`} onPress={() => act("fund")} busy={busy} />
+          <Button title={`Lock ${money(collab.amountCents)} deposit`} onPress={fund} busy={busy} />
         )}
         {collab.status === "accepted" && collab.role === "payee" && (
           <Text style={styles.hint}>Waiting for {other.name} to lock the deposit…</Text>
@@ -127,7 +188,8 @@ export function CollabDetailScreen({
           <Card style={{ borderColor: colors.accent }}>
             <Text style={styles.checkinTitle}>Collab completed 🎉</Text>
             <Text style={styles.hint}>
-              Both parties were present. {money(collab.amountCents)} was released to {collab.payee.name}
+              Both parties were present. {money(collab.amountCents - (collab.payment.feeCents ?? 0))} was released to{" "}
+              {collab.payee.name}
               {collab.payment.releasedAt ? ` on ${new Date(collab.payment.releasedAt).toLocaleString()}` : ""}.
             </Text>
           </Card>

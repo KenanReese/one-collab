@@ -1,0 +1,150 @@
+import Stripe from "stripe";
+import * as store from "../store.js";
+import { feeCents } from "./fees.js";
+
+/**
+ * Stripe Connect provider — real money movement, fully in-app UX:
+ * - Payer funds a collab with a PaymentIntent (card entry via Elements/PaymentSheet in OC's UI).
+ * - Funds sit in the platform balance ("escrow") until both parties scan in.
+ * - Release = Transfer to the payee's Express connected account, minus the OC platform fee.
+ * - Cancel = Refund of the PaymentIntent.
+ */
+export function createStripeProvider() {
+  const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+  const publishableKey = process.env.STRIPE_PUBLISHABLE_KEY ?? null;
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET ?? null;
+
+  async function ensureAccount(user) {
+    if (user.stripeAccountId) return user.stripeAccountId;
+    const account = await stripe.accounts.create({
+      type: "express",
+      email: user.email,
+      business_type: "individual",
+      capabilities: { transfers: { requested: true } },
+      metadata: { ocUserId: user.id },
+    });
+    user.stripeAccountId = account.id;
+    store.save();
+    return account.id;
+  }
+
+  return {
+    name: "stripe",
+
+    config() {
+      return { provider: "stripe", publishableKey };
+    },
+
+    async accountStatus(user) {
+      if (!user.stripeAccountId) {
+        return { provider: "stripe", ready: false, payoutsEnabled: false, detailsSubmitted: false };
+      }
+      const account = await stripe.accounts.retrieve(user.stripeAccountId);
+      return {
+        provider: "stripe",
+        ready: Boolean(account.payouts_enabled),
+        payoutsEnabled: Boolean(account.payouts_enabled),
+        detailsSubmitted: Boolean(account.details_submitted),
+      };
+    },
+
+    async onboardingLink(user, { returnUrl, refreshUrl }) {
+      const accountId = await ensureAccount(user);
+      const link = await stripe.accountLinks.create({
+        account: accountId,
+        return_url: returnUrl,
+        refresh_url: refreshUrl ?? returnUrl,
+        type: "account_onboarding",
+      });
+      return { url: link.url };
+    },
+
+    async beginFunding({ collab, payer }) {
+      // Reuse an in-flight PaymentIntent so abandoned checkouts can resume.
+      if (collab.payment.paymentIntentId) {
+        const existing = await stripe.paymentIntents.retrieve(collab.payment.paymentIntentId);
+        if (existing.status === "succeeded") {
+          return { funded: true, meta: { provider: "stripe", paymentIntentId: existing.id } };
+        }
+        if (!["canceled"].includes(existing.status)) {
+          return {
+            funded: false,
+            clientSecret: existing.client_secret,
+            meta: { provider: "stripe", paymentIntentId: existing.id },
+          };
+        }
+      }
+      const intent = await stripe.paymentIntents.create({
+        amount: collab.amountCents,
+        currency: "usd",
+        automatic_payment_methods: { enabled: true },
+        transfer_group: collab.id,
+        metadata: { collabId: collab.id, payerId: payer.id },
+      });
+      collab.payment.paymentIntentId = intent.id;
+      collab.payment.provider = "stripe";
+      store.save();
+      return {
+        funded: false,
+        clientSecret: intent.client_secret,
+        meta: { provider: "stripe", paymentIntentId: intent.id },
+      };
+    },
+
+    async confirmFunding({ collab }) {
+      if (!collab.payment.paymentIntentId) {
+        throw store.httpError(409, "No payment has been started for this collab.");
+      }
+      const intent = await stripe.paymentIntents.retrieve(collab.payment.paymentIntentId);
+      return {
+        funded: intent.status === "succeeded",
+        meta: { provider: "stripe", paymentIntentId: intent.id },
+      };
+    },
+
+    async release({ collab, payee }) {
+      if (!payee.stripeAccountId) {
+        throw store.httpError(409, `${payee.name} hasn't finished payout setup yet.`);
+      }
+      const intent = await stripe.paymentIntents.retrieve(collab.payment.paymentIntentId);
+      const fee = feeCents(collab.payment.heldCents);
+      const transfer = await stripe.transfers.create({
+        amount: collab.payment.heldCents - fee,
+        currency: "usd",
+        destination: payee.stripeAccountId,
+        source_transaction: typeof intent.latest_charge === "string" ? intent.latest_charge : intent.latest_charge?.id,
+        transfer_group: collab.id,
+        metadata: { collabId: collab.id },
+      });
+      return { transferId: transfer.id, feeCents: fee };
+    },
+
+    async refund({ collab }) {
+      const refund = await stripe.refunds.create({
+        payment_intent: collab.payment.paymentIntentId,
+      });
+      return { refundId: refund.id };
+    },
+
+    /**
+     * Webhook keeps collab status truthful even if the client disappears after paying.
+     */
+    async handleWebhook(rawBody, signature) {
+      let event;
+      if (webhookSecret) {
+        event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+      } else {
+        event = JSON.parse(rawBody.toString("utf8"));
+      }
+      if (event.type === "payment_intent.succeeded") {
+        const intent = event.data.object;
+        const collab = store.getCollab(intent.metadata?.collabId);
+        if (collab && collab.status === "accepted") {
+          const payer = store.getUser(collab.payerId);
+          store.markFunded(collab, payer, { provider: "stripe", paymentIntentId: intent.id });
+        }
+      }
+      return { received: true };
+    },
+  };
+}

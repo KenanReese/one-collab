@@ -54,10 +54,32 @@ npm run build:web    # production website build
 npx tsc --noEmit     # typecheck (run inside apps/mobile)
 ```
 
+## Real payments (Stripe Connect)
+
+The API ships with a **payment provider abstraction** (`apps/api/src/payments/`):
+
+- **No keys configured** → mock demo wallets (everything works offline).
+- **`STRIPE_SECRET_KEY` set** → real Stripe Connect, fully in-app UX:
+  - Card entry via **PaymentSheet** (mobile) / **Payment Element** (web) — users never leave OC.
+  - "Lock deposit" creates a **PaymentIntent**; funds land in the platform balance (escrow).
+  - Both QR check-ins → **Transfer** to the payee's Express account, minus the **3% OC platform fee** (`PLATFORM_FEE_PCT`).
+  - Cancel → **Refund** to the payer's card.
+  - Payees onboard once through Stripe-hosted KYC (opened in-app); OC never touches bank details.
+
+### Setup
+
+```bash
+cp apps/api/.env.example apps/api/.env   # then paste your TEST keys from
+                                         # https://dashboard.stripe.com/test/apikeys
+npm run api
+```
+
+Test with card `4242 4242 4242 4242`, any future expiry/CVC. For webhook-driven status
+(recommended), run `stripe listen --forward-to localhost:4000/api/webhooks/stripe` and put the
+printed `whsec_...` in `.env`.
+
 ## MVP shortcuts (replace before production)
 
-- Mock wallet/escrow instead of a real payment processor (designed to swap in Stripe
-  PaymentIntents + Connect transfers).
 - Plain-text passwords and in-memory tokens — use bcrypt + signed JWTs.
 - JSON-file persistence — use Postgres.
-- No dispute flow, KYC, or payout scheduling yet.
+- No dispute flow or payout scheduling yet.

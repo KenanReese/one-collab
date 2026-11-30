@@ -72,6 +72,7 @@ export function createUser({ name, email, password, handle }) {
     // NOTE: plain-text for MVP demo only — hash with bcrypt before production.
     password,
     balanceCents: 50000, // every demo account starts with $500 in their OC wallet
+    stripeAccountId: null,
     createdAt: new Date().toISOString(),
   };
   db.users.set(user.id, user);
@@ -133,7 +134,16 @@ export function createCollab({ payer, payeeEmail, title, description, amountCent
       payer: randomBytes(12).toString("hex"),
       payee: randomBytes(12).toString("hex"),
     },
-    payment: { heldCents: 0, releasedAt: null, refundedAt: null },
+    payment: {
+      provider: null,
+      heldCents: 0,
+      releasedAt: null,
+      refundedAt: null,
+      paymentIntentId: null,
+      transferId: null,
+      refundId: null,
+      feeCents: 0,
+    },
     createdAt: new Date().toISOString(),
     history: [event("created", payer.id, "Collab proposed")],
   };
@@ -161,15 +171,16 @@ export function acceptCollab(collab, user) {
   return collab;
 }
 
-export function fundCollab(collab, user) {
+export function assertCanFund(collab, user) {
   if (user.id !== collab.payerId) throw httpError(403, "Only the booking party can lock the deposit.");
-  if (collab.status !== "accepted") throw httpError(409, `Deposit can only be locked after acceptance (currently ${collab.status}).`);
-  if (user.balanceCents < collab.amountCents) {
-    throw httpError(402, "Insufficient wallet balance to lock this collab. Top up your OC wallet.");
+  if (collab.status !== "accepted") {
+    throw httpError(409, `Deposit can only be locked after acceptance (currently ${collab.status}).`);
   }
-  // Mock payment processor: move funds from the payer wallet into escrow.
-  user.balanceCents -= collab.amountCents;
-  collab.payment.heldCents = collab.amountCents;
+}
+
+export function markFunded(collab, user, paymentMeta = {}) {
+  if (collab.status === "funded") return collab;
+  collab.payment = { ...collab.payment, ...paymentMeta, heldCents: collab.amountCents };
   collab.status = "funded";
   collab.history.push(event("funded", user.id, `Locked $${(collab.amountCents / 100).toFixed(2)} in escrow`));
   save();
@@ -178,9 +189,9 @@ export function fundCollab(collab, user) {
 
 /**
  * A participant checks in by scanning the OTHER participant's QR code.
- * When both have checked in, escrow is released to the payee.
+ * Money movement happens in the payments layer once both are present.
  */
-export function checkIn(collab, user, scannedToken) {
+export function recordCheckIn(collab, user, scannedToken) {
   if (collab.status !== "funded") {
     throw httpError(409, `Check-in is only available once the deposit is locked (currently ${collab.status}).`);
   }
@@ -193,35 +204,33 @@ export function checkIn(collab, user, scannedToken) {
   if (!collab.checkins[role]) {
     collab.checkins[role] = new Date().toISOString();
     collab.history.push(event("checkin", user.id, `${role === "payer" ? "Booking party" : "Collaborator"} checked in`));
+    save();
   }
+  return { collab, bothPresent: Boolean(collab.checkins.payer && collab.checkins.payee) };
+}
 
-  if (collab.checkins.payer && collab.checkins.payee) {
-    releasePayment(collab);
-  }
+export function markReleased(collab, { transferId = null, feeCents = 0 } = {}) {
+  collab.payment.releasedAt = new Date().toISOString();
+  collab.payment.heldCents = 0;
+  collab.payment.transferId = transferId;
+  collab.payment.feeCents = feeCents;
+  collab.status = "completed";
+  collab.history.push(event("released", collab.payeeId, "Both parties present — payment released"));
   save();
   return collab;
 }
 
-function releasePayment(collab) {
-  const payee = getUser(collab.payeeId);
-  payee.balanceCents += collab.payment.heldCents;
-  collab.payment.releasedAt = new Date().toISOString();
-  collab.payment.heldCents = 0;
-  collab.status = "completed";
-  collab.history.push(event("released", collab.payeeId, "Both parties present — payment released"));
-}
-
-export function cancelCollab(collab, user) {
-  const role = roleOf(collab, user);
-  if (!role) throw httpError(403, "You are not part of this collab.");
+export function assertCanCancel(collab, user) {
+  if (!roleOf(collab, user)) throw httpError(403, "You are not part of this collab.");
   if (!["proposed", "accepted", "funded"].includes(collab.status)) {
     throw httpError(409, `Collab can't be cancelled while ${collab.status}.`);
   }
-  if (collab.payment.heldCents > 0) {
-    // Refund escrow to the payer in full (simple MVP policy).
-    const payer = getUser(collab.payerId);
-    payer.balanceCents += collab.payment.heldCents;
+}
+
+export function markCancelled(collab, user, { refundId = null, refunded = false } = {}) {
+  if (refunded) {
     collab.payment.refundedAt = new Date().toISOString();
+    collab.payment.refundId = refundId;
     collab.payment.heldCents = 0;
   }
   collab.status = "cancelled";
