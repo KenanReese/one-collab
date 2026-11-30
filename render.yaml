@@ -1,0 +1,39 @@
+# Render Blueprint — deploys the One Collab API + managed PostgreSQL in one click.
+# In Render: New → Blueprint → point at this repo.
+
+databases:
+  - name: oc-postgres
+    plan: free
+    databaseName: onecollab
+    user: onecollab
+
+services:
+  - type: web
+    name: oc-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev -w @oc/api
+    startCommand: npm run start -w @oc/api
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: oc-postgres
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true # Render generates a strong random secret
+      - key: PLATFORM_FEE_PCT
+        value: "3"
+      # Set these in the Render dashboard after the first deploy:
+      - key: WEB_BASE_URL # your Vercel URL, e.g. https://one-collab.vercel.app
+        sync: false
+      - key: CORS_ORIGIN # same as WEB_BASE_URL
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false

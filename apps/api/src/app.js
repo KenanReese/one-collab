@@ -7,7 +7,11 @@ import { feePct } from "./payments/fees.js";
 
 export function createApp({ payments = createPaymentProvider() } = {}) {
   const app = express();
-  app.use(cors());
+  // Lock CORS to the real website origin(s) in production, e.g. CORS_ORIGIN=https://onecollab.app
+  const corsOrigin = process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(",").map((s) => s.trim())
+    : true;
+  app.use(cors({ origin: corsOrigin }));
 
   // Stripe webhooks need the raw body for signature verification — mount before express.json().
   app.post("/api/webhooks/stripe", express.raw({ type: "application/json" }), async (req, res) => {

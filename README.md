@@ -91,6 +91,11 @@ printed `whsec_...` in `.env`.
   take a row lock; payout release is claimed atomically so simultaneous final scans can't
   double-pay.
 
+## Deployment
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md) — one-click Render blueprint for the API + Postgres,
+Vercel for the website, EAS for mobile builds.
+
 ## MVP shortcuts (replace before production)
 
 - No dispute flow or payout scheduling yet.

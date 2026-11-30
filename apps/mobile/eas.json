@@ -1,0 +1,26 @@
+{
+  "cli": {
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_OC_API_URL": "https://REPLACE-WITH-YOUR-API.onrender.com"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_OC_API_URL": "https://REPLACE-WITH-YOUR-API.onrender.com"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}
