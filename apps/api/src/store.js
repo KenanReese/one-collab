@@ -1,104 +1,91 @@
 import { randomUUID, randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data");
-const DB_FILE = path.join(DATA_DIR, "db.json");
+import { query, withTx } from "./db.js";
+import { hashPassword } from "./auth.js";
 
 /**
- * In-memory store with JSON file persistence (good enough for the MVP;
- * swap for Postgres/Prisma before production).
+ * Postgres-backed repository. All reads/writes go through parameterized SQL;
+ * money-affecting updates are single atomic statements or transactions.
  */
-const db = {
-  users: new Map(), // id -> user
-  tokens: new Map(), // token -> userId
-  collabs: new Map(), // id -> collab
-};
 
-let persistEnabled = true;
+// ---------- row mapping ----------
 
-export function disablePersistence() {
-  persistEnabled = false;
+function rowToUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    handle: row.handle,
+    email: row.email,
+    passwordHash: row.password_hash,
+    balanceCents: row.balance_cents,
+    stripeAccountId: row.stripe_account_id,
+    createdAt: row.created_at.toISOString(),
+  };
 }
 
-export function load() {
-  if (!persistEnabled || !existsSync(DB_FILE)) return;
-  try {
-    const raw = JSON.parse(readFileSync(DB_FILE, "utf8"));
-    db.users = new Map(raw.users ?? []);
-    db.tokens = new Map(raw.tokens ?? []);
-    db.collabs = new Map(raw.collabs ?? []);
-  } catch {
-    // Corrupt/missing data file: start fresh.
-  }
-}
-
-export function save() {
-  if (!persistEnabled) return;
-  mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(
-    DB_FILE,
-    JSON.stringify(
-      {
-        users: [...db.users],
-        tokens: [...db.tokens],
-        collabs: [...db.collabs],
-      },
-      null,
-      2
-    )
-  );
-}
-
-export function reset() {
-  db.users.clear();
-  db.tokens.clear();
-  db.collabs.clear();
+function rowToCollab(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    payerId: row.payer_id,
+    payeeId: row.payee_id,
+    amountCents: row.amount_cents,
+    depositCents: row.deposit_cents,
+    scheduledAt: row.scheduled_at.toISOString(),
+    location: row.location,
+    status: row.status,
+    checkins: row.checkins,
+    checkinTokens: row.checkin_tokens,
+    payment: row.payment,
+    history: row.history,
+    createdAt: row.created_at.toISOString(),
+  };
 }
 
 // ---------- users ----------
 
-export function createUser({ name, email, password, handle }) {
+export async function createUser({ name, email, password, handle }) {
   const normalized = email.trim().toLowerCase();
-  if (findUserByEmail(normalized)) {
+  if (await findUserByEmail(normalized)) {
     throw httpError(409, "An account with that email already exists.");
   }
-  const user = {
-    id: randomUUID(),
-    name: name.trim(),
-    handle: (handle ?? normalized.split("@")[0]).trim().toLowerCase(),
-    email: normalized,
-    // NOTE: plain-text for MVP demo only — hash with bcrypt before production.
-    password,
-    balanceCents: 50000, // every demo account starts with $500 in their OC wallet
-    stripeAccountId: null,
-    createdAt: new Date().toISOString(),
-  };
-  db.users.set(user.id, user);
-  save();
-  return user;
+  const passwordHash = await hashPassword(password);
+  const { rows } = await query(
+    `INSERT INTO users (id, name, handle, email, password_hash)
+     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [randomUUID(), name.trim(), (handle ?? normalized.split("@")[0]).trim().toLowerCase(), normalized, passwordHash]
+  );
+  return rowToUser(rows[0]);
 }
 
-export function findUserByEmail(email) {
-  const normalized = email.trim().toLowerCase();
-  return [...db.users.values()].find((u) => u.email === normalized) ?? null;
+export async function findUserByEmail(email) {
+  const { rows } = await query(`SELECT * FROM users WHERE email = $1`, [email.trim().toLowerCase()]);
+  return rowToUser(rows[0]);
 }
 
-export function getUser(id) {
-  return db.users.get(id) ?? null;
+export async function getUser(id) {
+  const { rows } = await query(`SELECT * FROM users WHERE id = $1`, [id]);
+  return rowToUser(rows[0]);
 }
 
-export function issueToken(userId) {
-  const token = randomBytes(24).toString("hex");
-  db.tokens.set(token, userId);
-  save();
-  return token;
+/**
+ * Atomically add/remove wallet funds. Returns the updated user, or null if
+ * the balance would go negative (insufficient funds).
+ */
+export async function adjustBalance(userId, deltaCents) {
+  const { rows } = await query(
+    `UPDATE users SET balance_cents = balance_cents + $2
+     WHERE id = $1 AND balance_cents + $2 >= 0
+     RETURNING *`,
+    [userId, deltaCents]
+  );
+  return rowToUser(rows[0]);
 }
 
-export function userForToken(token) {
-  const id = db.tokens.get(token);
-  return id ? getUser(id) : null;
+export async function setStripeAccount(userId, accountId) {
+  await query(`UPDATE users SET stripe_account_id = $2 WHERE id = $1`, [userId, accountId]);
 }
 
 export function publicUser(user) {
@@ -109,66 +96,80 @@ export function publicUser(user) {
 
 // ---------- collabs ----------
 
-export function createCollab({ payer, payeeEmail, title, description, amountCents, depositCents, scheduledAt, location }) {
-  const payee = findUserByEmail(payeeEmail);
+export async function createCollab({ payer, payeeEmail, title, description, amountCents, depositCents, scheduledAt, location }) {
+  const payee = await findUserByEmail(payeeEmail);
   if (!payee) throw httpError(404, "No One Collab user found with that email. Ask them to sign up first.");
   if (payee.id === payer.id) throw httpError(400, "You can't start a collab with yourself.");
   if (!Number.isInteger(amountCents) || amountCents <= 0) throw httpError(400, "Amount must be a positive number of cents.");
   if (!Number.isInteger(depositCents) || depositCents <= 0 || depositCents > amountCents) {
     throw httpError(400, "Deposit must be positive and no more than the total amount.");
   }
+  const scheduled = new Date(scheduledAt);
+  if (Number.isNaN(scheduled.getTime())) throw httpError(400, "scheduledAt must be a valid date.");
 
-  const collab = {
-    id: randomUUID(),
-    title: title.trim(),
-    description: (description ?? "").trim(),
-    payerId: payer.id,
-    payeeId: payee.id,
-    amountCents,
-    depositCents,
-    scheduledAt,
-    location: (location ?? "").trim(),
-    status: "proposed", // proposed -> accepted -> funded -> completed | cancelled
-    checkins: { payer: null, payee: null },
-    checkinTokens: {
-      payer: randomBytes(12).toString("hex"),
-      payee: randomBytes(12).toString("hex"),
-    },
-    payment: {
-      provider: null,
-      heldCents: 0,
-      releasedAt: null,
-      refundedAt: null,
-      paymentIntentId: null,
-      transferId: null,
-      refundId: null,
-      feeCents: 0,
-    },
-    createdAt: new Date().toISOString(),
-    history: [event("created", payer.id, "Collab proposed")],
+  const payment = {
+    provider: null,
+    heldCents: 0,
+    releasedAt: null,
+    refundedAt: null,
+    paymentIntentId: null,
+    transferId: null,
+    refundId: null,
+    feeCents: 0,
   };
-  db.collabs.set(collab.id, collab);
-  save();
-  return collab;
+  const { rows } = await query(
+    `INSERT INTO collabs
+       (id, title, description, payer_id, payee_id, amount_cents, deposit_cents, scheduled_at, location,
+        status, checkins, checkin_tokens, payment, history)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'proposed',$10,$11,$12,$13)
+     RETURNING *`,
+    [
+      randomUUID(),
+      title.trim(),
+      (description ?? "").trim(),
+      payer.id,
+      payee.id,
+      amountCents,
+      depositCents,
+      scheduled.toISOString(),
+      (location ?? "").trim(),
+      JSON.stringify({ payer: null, payee: null }),
+      JSON.stringify({ payer: randomBytes(12).toString("hex"), payee: randomBytes(12).toString("hex") }),
+      JSON.stringify(payment),
+      JSON.stringify([event("created", payer.id, "Collab proposed")]),
+    ]
+  );
+  return rowToCollab(rows[0]);
 }
 
-export function getCollab(id) {
-  return db.collabs.get(id) ?? null;
+export async function getCollab(id) {
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const { rows } = await query(`SELECT * FROM collabs WHERE id = $1`, [id]);
+  return rowToCollab(rows[0]);
 }
 
-export function collabsForUser(userId) {
-  return [...db.collabs.values()]
-    .filter((c) => c.payerId === userId || c.payeeId === userId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export async function collabsForUser(userId) {
+  const { rows } = await query(
+    `SELECT * FROM collabs WHERE payer_id = $1 OR payee_id = $1 ORDER BY created_at DESC`,
+    [userId]
+  );
+  return rows.map(rowToCollab);
 }
 
-export function acceptCollab(collab, user) {
+async function appendHistory(collabId, evt) {
+  await query(`UPDATE collabs SET history = history || $2::jsonb WHERE id = $1`, [collabId, JSON.stringify(evt)]);
+}
+
+export async function acceptCollab(collab, user) {
   if (user.id !== collab.payeeId) throw httpError(403, "Only the receiving collaborator can accept.");
   if (collab.status !== "proposed") throw httpError(409, `Collab can't be accepted while ${collab.status}.`);
-  collab.status = "accepted";
-  collab.history.push(event("accepted", user.id, "Collab accepted"));
-  save();
-  return collab;
+  const { rows } = await query(
+    `UPDATE collabs SET status = 'accepted' WHERE id = $1 AND status = 'proposed' RETURNING *`,
+    [collab.id]
+  );
+  if (!rows[0]) throw httpError(409, "Collab can no longer be accepted.");
+  await appendHistory(collab.id, event("accepted", user.id, "Collab accepted"));
+  return getCollab(collab.id);
 }
 
 export function assertCanFund(collab, user) {
@@ -178,46 +179,86 @@ export function assertCanFund(collab, user) {
   }
 }
 
-export function markFunded(collab, user, paymentMeta = {}) {
-  if (collab.status === "funded") return collab;
-  collab.payment = { ...collab.payment, ...paymentMeta, heldCents: collab.amountCents };
-  collab.status = "funded";
-  collab.history.push(event("funded", user.id, `Locked $${(collab.amountCents / 100).toFixed(2)} in escrow`));
-  save();
-  return collab;
+export async function setPaymentMeta(collabId, meta) {
+  await query(`UPDATE collabs SET payment = payment || $2::jsonb WHERE id = $1`, [collabId, JSON.stringify(meta)]);
+}
+
+export async function markFunded(collab, user, paymentMeta = {}) {
+  const { rows } = await query(
+    `UPDATE collabs
+     SET status = 'funded',
+         payment = payment || $2::jsonb || jsonb_build_object('heldCents', amount_cents)
+     WHERE id = $1 AND status <> 'funded'
+     RETURNING *`,
+    [collab.id, JSON.stringify(paymentMeta)]
+  );
+  if (rows[0]) {
+    await appendHistory(
+      collab.id,
+      event("funded", user.id, `Locked $${(collab.amountCents / 100).toFixed(2)} in escrow`)
+    );
+  }
+  return getCollab(collab.id);
 }
 
 /**
  * A participant checks in by scanning the OTHER participant's QR code.
- * Money movement happens in the payments layer once both are present.
+ * Runs in a transaction with a row lock so concurrent scans can't race.
  */
-export function recordCheckIn(collab, user, scannedToken) {
-  if (collab.status !== "funded") {
-    throw httpError(409, `Check-in is only available once the deposit is locked (currently ${collab.status}).`);
-  }
-  const role = roleOf(collab, user);
-  if (!role) throw httpError(403, "You are not part of this collab.");
-  const otherRole = role === "payer" ? "payee" : "payer";
-  if (scannedToken !== collab.checkinTokens[otherRole]) {
-    throw httpError(400, "That QR code doesn't match the other collaborator for this collab.");
-  }
-  if (!collab.checkins[role]) {
-    collab.checkins[role] = new Date().toISOString();
-    collab.history.push(event("checkin", user.id, `${role === "payer" ? "Booking party" : "Collaborator"} checked in`));
-    save();
-  }
-  return { collab, bothPresent: Boolean(collab.checkins.payer && collab.checkins.payee) };
+export async function recordCheckIn(collab, user, scannedToken) {
+  return withTx(async (tx) => {
+    const { rows } = await tx.query(`SELECT * FROM collabs WHERE id = $1 FOR UPDATE`, [collab.id]);
+    const fresh = rowToCollab(rows[0]);
+    if (!fresh || fresh.status !== "funded") {
+      throw httpError(409, `Check-in is only available once the deposit is locked (currently ${fresh?.status}).`);
+    }
+    const role = roleOf(fresh, user);
+    if (!role) throw httpError(403, "You are not part of this collab.");
+    const otherRole = role === "payer" ? "payee" : "payer";
+    if (scannedToken !== fresh.checkinTokens[otherRole]) {
+      throw httpError(400, "That QR code doesn't match the other collaborator for this collab.");
+    }
+    if (!fresh.checkins[role]) {
+      fresh.checkins[role] = new Date().toISOString();
+      const evt = event("checkin", user.id, `${role === "payer" ? "Booking party" : "Collaborator"} checked in`);
+      await tx.query(
+        `UPDATE collabs SET checkins = $2::jsonb, history = history || $3::jsonb WHERE id = $1`,
+        [fresh.id, JSON.stringify(fresh.checkins), JSON.stringify(evt)]
+      );
+      fresh.history.push(evt);
+    }
+    return { collab: fresh, bothPresent: Boolean(fresh.checkins.payer && fresh.checkins.payee) };
+  });
 }
 
-export function markReleased(collab, { transferId = null, feeCents = 0 } = {}) {
-  collab.payment.releasedAt = new Date().toISOString();
-  collab.payment.heldCents = 0;
-  collab.payment.transferId = transferId;
-  collab.payment.feeCents = feeCents;
-  collab.status = "completed";
-  collab.history.push(event("released", collab.payeeId, "Both parties present — payment released"));
-  save();
-  return collab;
+/**
+ * Atomically claim the release so two simultaneous final check-ins can't pay out twice.
+ */
+export async function claimRelease(collabId) {
+  const { rows } = await query(
+    `UPDATE collabs SET status = 'releasing' WHERE id = $1 AND status = 'funded' RETURNING id`,
+    [collabId]
+  );
+  return Boolean(rows[0]);
+}
+
+export async function revertRelease(collabId) {
+  await query(`UPDATE collabs SET status = 'funded' WHERE id = $1 AND status = 'releasing'`, [collabId]);
+}
+
+export async function markReleased(collab, { transferId = null, feeCents = 0 } = {}) {
+  await query(
+    `UPDATE collabs
+     SET status = 'completed',
+         payment = payment || $2::jsonb
+     WHERE id = $1`,
+    [
+      collab.id,
+      JSON.stringify({ releasedAt: new Date().toISOString(), heldCents: 0, transferId, feeCents }),
+    ]
+  );
+  await appendHistory(collab.id, event("released", collab.payeeId, "Both parties present — payment released"));
+  return getCollab(collab.id);
 }
 
 export function assertCanCancel(collab, user) {
@@ -227,17 +268,19 @@ export function assertCanCancel(collab, user) {
   }
 }
 
-export function markCancelled(collab, user, { refundId = null, refunded = false } = {}) {
-  if (refunded) {
-    collab.payment.refundedAt = new Date().toISOString();
-    collab.payment.refundId = refundId;
-    collab.payment.heldCents = 0;
-  }
-  collab.status = "cancelled";
-  collab.history.push(event("cancelled", user.id, "Collab cancelled"));
-  save();
-  return collab;
+export async function markCancelled(collab, user, { refundId = null, refunded = false } = {}) {
+  const paymentPatch = refunded
+    ? { refundedAt: new Date().toISOString(), refundId, heldCents: 0 }
+    : {};
+  await query(
+    `UPDATE collabs SET status = 'cancelled', payment = payment || $2::jsonb WHERE id = $1`,
+    [collab.id, JSON.stringify(paymentPatch)]
+  );
+  await appendHistory(collab.id, event("cancelled", user.id, "Collab cancelled"));
+  return getCollab(collab.id);
 }
+
+// ---------- views & helpers ----------
 
 export function roleOf(collab, user) {
   if (collab.payerId === user.id) return "payer";
@@ -245,8 +288,10 @@ export function roleOf(collab, user) {
   return null;
 }
 
-export function collabView(collab, user) {
+export async function collabView(collab, user) {
   const role = roleOf(collab, user);
+  const { rows } = await query(`SELECT * FROM users WHERE id = $1 OR id = $2`, [collab.payerId, collab.payeeId]);
+  const byId = new Map(rows.map((r) => [r.id, rowToUser(r)]));
   return {
     id: collab.id,
     title: collab.title,
@@ -255,10 +300,10 @@ export function collabView(collab, user) {
     depositCents: collab.depositCents,
     scheduledAt: collab.scheduledAt,
     location: collab.location,
-    status: collab.status,
+    status: collab.status === "releasing" ? "funded" : collab.status,
     role,
-    payer: publicUser(getUser(collab.payerId)),
-    payee: publicUser(getUser(collab.payeeId)),
+    payer: publicUser(byId.get(collab.payerId)),
+    payee: publicUser(byId.get(collab.payeeId)),
     checkins: collab.checkins,
     myCheckinToken: role ? collab.checkinTokens[role] : null,
     payment: collab.payment,

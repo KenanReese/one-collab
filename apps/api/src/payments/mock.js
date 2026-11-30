@@ -2,8 +2,8 @@ import * as store from "../store.js";
 import { feeCents } from "./fees.js";
 
 /**
- * Mock payment provider: moves money between in-app demo wallets.
- * Used automatically when no STRIPE_SECRET_KEY is configured.
+ * Mock payment provider: moves money between in-app demo wallets using
+ * atomic balance updates. Used automatically when no STRIPE_SECRET_KEY is set.
  */
 export const mockProvider = {
   name: "mock",
@@ -26,11 +26,10 @@ export const mockProvider = {
   },
 
   async beginFunding({ collab, payer }) {
-    if (payer.balanceCents < collab.amountCents) {
+    const updated = await store.adjustBalance(payer.id, -collab.amountCents);
+    if (!updated) {
       throw store.httpError(402, "Insufficient wallet balance to lock this collab. Top up your OC wallet.");
     }
-    payer.balanceCents -= collab.amountCents;
-    store.save();
     return { funded: true, meta: { provider: "mock" } };
   },
 
@@ -40,14 +39,12 @@ export const mockProvider = {
 
   async release({ collab, payee }) {
     const fee = feeCents(collab.payment.heldCents);
-    payee.balanceCents += collab.payment.heldCents - fee;
-    store.save();
+    await store.adjustBalance(payee.id, collab.payment.heldCents - fee);
     return { transferId: null, feeCents: fee };
   },
 
   async refund({ collab, payer }) {
-    payer.balanceCents += collab.payment.heldCents;
-    store.save();
+    await store.adjustBalance(payer.id, collab.payment.heldCents);
     return { refundId: null };
   },
 

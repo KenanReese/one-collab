@@ -1,0 +1,76 @@
+import pg from "pg";
+
+let pool = null;
+
+export function getPool() {
+  if (!pool) {
+    if (!process.env.DATABASE_URL) {
+      throw new Error("DATABASE_URL is not set. Start via src/server.js or set it explicitly.");
+    }
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  }
+  return pool;
+}
+
+export function query(text, params) {
+  return getPool().query(text, params);
+}
+
+/** Run fn inside a transaction with a dedicated client. */
+export async function withTx(fn) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function closeDb() {
+  await pool?.end();
+  pool = null;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id uuid PRIMARY KEY,
+  name text NOT NULL,
+  handle text NOT NULL,
+  email text NOT NULL UNIQUE,
+  password_hash text NOT NULL,
+  balance_cents integer NOT NULL DEFAULT 50000 CHECK (balance_cents >= 0),
+  stripe_account_id text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS collabs (
+  id uuid PRIMARY KEY,
+  title text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  payer_id uuid NOT NULL REFERENCES users(id),
+  payee_id uuid NOT NULL REFERENCES users(id),
+  amount_cents integer NOT NULL CHECK (amount_cents > 0),
+  deposit_cents integer NOT NULL CHECK (deposit_cents > 0),
+  scheduled_at timestamptz NOT NULL,
+  location text NOT NULL DEFAULT '',
+  status text NOT NULL DEFAULT 'proposed',
+  checkins jsonb NOT NULL,
+  checkin_tokens jsonb NOT NULL,
+  payment jsonb NOT NULL,
+  history jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS collabs_payer_idx ON collabs (payer_id);
+CREATE INDEX IF NOT EXISTS collabs_payee_idx ON collabs (payee_id);
+`;
+
+export async function initSchema() {
+  await query(SCHEMA);
+}

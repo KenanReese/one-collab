@@ -23,8 +23,8 @@ export function createStripeProvider() {
       capabilities: { transfers: { requested: true } },
       metadata: { ocUserId: user.id },
     });
+    await store.setStripeAccount(user.id, account.id);
     user.stripeAccountId = account.id;
-    store.save();
     return account.id;
   }
 
@@ -96,9 +96,6 @@ export function createStripeProvider() {
         transfer_group: collab.id,
         metadata: { collabId: collab.id, payerId: payer.id },
       });
-      collab.payment.paymentIntentId = intent.id;
-      collab.payment.provider = "stripe";
-      store.save();
       return {
         funded: false,
         clientSecret: intent.client_secret,
@@ -153,10 +150,10 @@ export function createStripeProvider() {
       }
       if (event.type === "payment_intent.succeeded") {
         const intent = event.data.object;
-        const collab = store.getCollab(intent.metadata?.collabId);
+        const collab = await store.getCollab(intent.metadata?.collabId);
         if (collab && collab.status === "accepted") {
-          const payer = store.getUser(collab.payerId);
-          store.markFunded(collab, payer, { provider: "stripe", paymentIntentId: intent.id });
+          const payer = await store.getUser(collab.payerId);
+          await store.markFunded(collab, payer, { provider: "stripe", paymentIntentId: intent.id });
         }
       }
       return { received: true };

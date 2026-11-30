@@ -19,7 +19,7 @@ payment is released to the collaborator. No ghosting, no scams.
 
 | Package | Path | What it is |
 | --- | --- | --- |
-| `@oc/api` | `apps/api` | Node/Express API — auth, collabs, escrow, QR check-in (in-memory + JSON persistence) |
+| `@oc/api` | `apps/api` | Node/Express API — JWT auth, bcrypt passwords, PostgreSQL, collabs, escrow, QR check-in |
 | `@oc/web` | `apps/web` | Next.js onboarding website — landing page, signup/login, dashboard |
 | `@oc/mobile` | `apps/mobile` | Expo (React Native) app — full collab flow with camera QR scan + QR display |
 
@@ -80,8 +80,18 @@ Test with card `4242 4242 4242 4242`, any future expiry/CVC. For webhook-driven 
 (recommended), run `stripe listen --forward-to localhost:4000/api/webhooks/stripe` and put the
 printed `whsec_...` in `.env`.
 
+## Architecture notes
+
+- **Auth**: bcrypt-hashed passwords (`BCRYPT_ROUNDS`, default 10) + signed JWTs
+  (`JWT_SECRET`, 7-day expiry). Set a strong `JWT_SECRET` in production.
+- **Database**: PostgreSQL. With no `DATABASE_URL` set, the API auto-boots a real embedded
+  Postgres (npm-downloaded binaries, data in `apps/api/data/pg`) — zero setup for dev. In
+  production, point `DATABASE_URL` at managed Postgres (Neon, Supabase, RDS…).
+- **Money safety**: wallet moves are single atomic SQL updates with balance checks; check-ins
+  take a row lock; payout release is claimed atomically so simultaneous final scans can't
+  double-pay.
+
 ## MVP shortcuts (replace before production)
 
-- Plain-text passwords and in-memory tokens — use bcrypt + signed JWTs.
-- JSON-file persistence — use Postgres.
 - No dispute flow or payout scheduling yet.
+- No email verification or rate limiting yet.

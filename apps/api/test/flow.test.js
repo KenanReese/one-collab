@@ -1,20 +1,53 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createApp } from "../src/app.js";
-import { disablePersistence, reset } from "../src/store.js";
+import { initSchema, closeDb, query } from "../src/db.js";
 
-disablePersistence();
+// Fast hashing + deterministic signing for tests.
+process.env.BCRYPT_ROUNDS = "4";
+process.env.JWT_SECRET = "test-secret";
+delete process.env.STRIPE_SECRET_KEY; // always exercise the mock provider
 
+const PG_PORT = 5519;
+let epg;
+let dataDir;
 let server;
 let base;
 
 test.before(async () => {
+  const { default: EmbeddedPostgres } = await import("embedded-postgres");
+  dataDir = await mkdtemp(path.join(tmpdir(), "oc-pg-test-"));
+  epg = new EmbeddedPostgres({
+    databaseDir: dataDir,
+    user: "postgres",
+    password: "test",
+    port: PG_PORT,
+    persistent: false,
+  });
+  await epg.initialise();
+  await epg.start();
+  await epg.createDatabase("oc_test");
+  process.env.DATABASE_URL = `postgresql://postgres:test@localhost:${PG_PORT}/oc_test`;
+  await initSchema();
+
   server = createApp().listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
-test.after(() => server.close());
+test.after(async () => {
+  server?.close();
+  await closeDb();
+  await epg?.stop();
+  if (dataDir) await rm(dataDir, { recursive: true, force: true }).catch(() => {});
+});
+
+async function reset() {
+  await query("TRUNCATE collabs, users CASCADE");
+}
 
 async function api(path, { method = "GET", token, body } = {}) {
   const res = await fetch(base + path, {
@@ -29,19 +62,35 @@ async function api(path, { method = "GET", token, body } = {}) {
 }
 
 test("full collab lifecycle: register, propose, accept, fund, dual check-in, payout", async () => {
-  reset();
+  await reset();
 
   const promoter = await api("/api/auth/register", {
     method: "POST",
-    body: { name: "Pat Promoter", email: "pat@example.com", password: "secret1" },
+    body: { name: "Pat Promoter", email: "pat@example.com", password: "super-secret-1" },
   });
   const artist = await api("/api/auth/register", {
     method: "POST",
-    body: { name: "Ava Artist", email: "ava@example.com", password: "secret2" },
+    body: { name: "Ava Artist", email: "ava@example.com", password: "super-secret-2" },
   });
   assert.equal(promoter.status, 201);
   assert.equal(artist.status, 201);
   assert.equal(promoter.body.user.balanceCents, 50000);
+
+  // Passwords are hashed — logging in with the right password works, wrong fails.
+  const goodLogin = await api("/api/auth/login", {
+    method: "POST",
+    body: { email: "pat@example.com", password: "super-secret-1" },
+  });
+  assert.equal(goodLogin.status, 200);
+  const badLogin = await api("/api/auth/login", {
+    method: "POST",
+    body: { email: "pat@example.com", password: "wrong-password" },
+  });
+  assert.equal(badLogin.status, 401);
+
+  // Tampered JWTs are rejected.
+  const forged = await api("/api/users/me", { token: promoter.body.token.slice(0, -2) + "xx" });
+  assert.equal(forged.status, 401);
 
   // Promoter proposes a $300 collab with Ava.
   const created = await api("/api/collabs", {
@@ -115,15 +164,15 @@ test("full collab lifecycle: register, propose, accept, fund, dual check-in, pay
 });
 
 test("cancelling a funded collab refunds the payer", async () => {
-  reset();
+  await reset();
 
   const payer = await api("/api/auth/register", {
     method: "POST",
-    body: { name: "P", email: "p@example.com", password: "x" },
+    body: { name: "P", email: "p@example.com", password: "password-123" },
   });
   const payee = await api("/api/auth/register", {
     method: "POST",
-    body: { name: "Q", email: "q@example.com", password: "x" },
+    body: { name: "Q", email: "q@example.com", password: "password-123" },
   });
 
   const { body: createdBody } = await api("/api/collabs", {
@@ -158,11 +207,20 @@ test("cancelling a funded collab refunds the payer", async () => {
 });
 
 test("strangers cannot access someone else's collab", async () => {
-  reset();
+  await reset();
 
-  const a = await api("/api/auth/register", { method: "POST", body: { name: "A", email: "a@x.com", password: "x" } });
-  await api("/api/auth/register", { method: "POST", body: { name: "B", email: "b@x.com", password: "x" } });
-  const outsider = await api("/api/auth/register", { method: "POST", body: { name: "C", email: "c@x.com", password: "x" } });
+  const a = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "A", email: "a@x.com", password: "password-123" },
+  });
+  await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "B", email: "b@x.com", password: "password-123" },
+  });
+  const outsider = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "C", email: "c@x.com", password: "password-123" },
+  });
 
   const { body } = await api("/api/collabs", {
     method: "POST",
@@ -175,4 +233,23 @@ test("strangers cannot access someone else's collab", async () => {
 
   const noAuth = await api(`/api/collabs/${body.collab.id}`);
   assert.equal(noAuth.status, 401);
+});
+
+test("passwords are stored as bcrypt hashes, never plain text", async () => {
+  await reset();
+
+  await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Hash Check", email: "hash@x.com", password: "my-plain-password" },
+  });
+  const { rows } = await query(`SELECT password_hash FROM users WHERE email = 'hash@x.com'`);
+  assert.ok(rows[0].password_hash.startsWith("$2"));
+  assert.ok(!rows[0].password_hash.includes("my-plain-password"));
+
+  // Short passwords are rejected.
+  const short = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "S", email: "s@x.com", password: "short" },
+  });
+  assert.equal(short.status, 400);
 });

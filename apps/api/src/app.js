@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import * as store from "./store.js";
+import { signToken, verifyToken, verifyPassword } from "./auth.js";
 import { createPaymentProvider } from "./payments/index.js";
 import { feePct } from "./payments/fees.js";
 
@@ -23,23 +24,32 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
 
   // ---------- helpers ----------
 
-  function auth(req, res, next) {
-    const header = req.headers.authorization ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7) : null;
-    const user = token ? store.userForToken(token) : null;
-    if (!user) return res.status(401).json({ error: "Sign in required." });
-    req.user = user;
-    next();
+  async function auth(req, res, next) {
+    try {
+      const header = req.headers.authorization ?? "";
+      const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+      const userId = token ? verifyToken(token) : null;
+      const user = userId ? await store.getUser(userId) : null;
+      if (!user) return res.status(401).json({ error: "Sign in required." });
+      req.user = user;
+      next();
+    } catch (err) {
+      next(err);
+    }
   }
 
-  function loadCollab(req, res, next) {
-    const collab = store.getCollab(req.params.id);
-    if (!collab) return res.status(404).json({ error: "Collab not found." });
-    if (!store.roleOf(collab, req.user)) {
-      return res.status(403).json({ error: "You are not part of this collab." });
+  async function loadCollab(req, res, next) {
+    try {
+      const collab = await store.getCollab(req.params.id);
+      if (!collab) return res.status(404).json({ error: "Collab not found." });
+      if (!store.roleOf(collab, req.user)) {
+        return res.status(403).json({ error: "You are not part of this collab." });
+      }
+      req.collab = collab;
+      next();
+    } catch (err) {
+      next(err);
     }
-    req.collab = collab;
-    next();
   }
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -50,27 +60,28 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
 
   app.post(
     "/api/auth/register",
-    wrap((req, res) => {
+    wrap(async (req, res) => {
       const { name, email, password, handle } = req.body ?? {};
       if (!name || !email || !password) {
         throw store.httpError(400, "name, email and password are required.");
       }
-      const user = store.createUser({ name, email, password, handle });
-      const token = store.issueToken(user.id);
-      res.status(201).json({ token, user: me(user) });
+      if (String(password).length < 8) {
+        throw store.httpError(400, "Password must be at least 8 characters.");
+      }
+      const user = await store.createUser({ name, email, password, handle });
+      res.status(201).json({ token: signToken(user.id), user: me(user) });
     })
   );
 
   app.post(
     "/api/auth/login",
-    wrap((req, res) => {
+    wrap(async (req, res) => {
       const { email, password } = req.body ?? {};
-      const user = email ? store.findUserByEmail(email) : null;
-      if (!user || user.password !== password) {
+      const user = email ? await store.findUserByEmail(email) : null;
+      if (!user || !password || !(await verifyPassword(password, user.passwordHash))) {
         throw store.httpError(401, "Invalid email or password.");
       }
-      const token = store.issueToken(user.id);
-      res.json({ token, user: me(user) });
+      res.json({ token: signToken(user.id), user: me(user) });
     })
   );
 
@@ -117,12 +128,12 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
   app.post(
     "/api/collabs",
     auth,
-    wrap((req, res) => {
+    wrap(async (req, res) => {
       const { payeeEmail, title, description, amountCents, depositCents, scheduledAt, location } = req.body ?? {};
       if (!payeeEmail || !title || !amountCents || !scheduledAt) {
         throw store.httpError(400, "payeeEmail, title, amountCents and scheduledAt are required.");
       }
-      const collab = store.createCollab({
+      const collab = await store.createCollab({
         payer: req.user,
         payeeEmail,
         title,
@@ -132,18 +143,27 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
         scheduledAt,
         location,
       });
-      res.status(201).json({ collab: store.collabView(collab, req.user) });
+      res.status(201).json({ collab: await store.collabView(collab, req.user) });
     })
   );
 
-  app.get("/api/collabs", auth, (req, res) => {
-    const collabs = store.collabsForUser(req.user.id).map((c) => store.collabView(c, req.user));
-    res.json({ collabs });
-  });
+  app.get(
+    "/api/collabs",
+    auth,
+    wrap(async (req, res) => {
+      const collabs = await store.collabsForUser(req.user.id);
+      res.json({ collabs: await Promise.all(collabs.map((c) => store.collabView(c, req.user))) });
+    })
+  );
 
-  app.get("/api/collabs/:id", auth, loadCollab, (req, res) => {
-    res.json({ collab: store.collabView(req.collab, req.user) });
-  });
+  app.get(
+    "/api/collabs/:id",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      res.json({ collab: await store.collabView(req.collab, req.user) });
+    })
+  );
 
   app.post(
     "/api/collabs/:id/accept",
@@ -155,7 +175,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
       if (!status.payoutsEnabled) {
         throw store.httpError(409, "Finish payout setup before accepting so the money has somewhere to go.");
       }
-      res.json({ collab: store.collabView(store.acceptCollab(req.collab, req.user), req.user) });
+      const collab = await store.acceptCollab(req.collab, req.user);
+      res.json({ collab: await store.collabView(collab, req.user) });
     })
   );
 
@@ -166,14 +187,17 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     wrap(async (req, res) => {
       store.assertCanFund(req.collab, req.user);
       const result = await payments.beginFunding({ collab: req.collab, payer: req.user });
+      let collab = req.collab;
       if (result.funded) {
-        store.markFunded(req.collab, req.user, result.meta);
+        collab = await store.markFunded(req.collab, req.user, result.meta);
+      } else if (result.meta?.paymentIntentId) {
+        await store.setPaymentMeta(req.collab.id, result.meta);
       }
       res.json({
         funded: result.funded,
         clientSecret: result.clientSecret ?? null,
         publishableKey: payments.config().publishableKey,
-        collab: store.collabView(req.collab, req.user),
+        collab: await store.collabView(collab, req.user),
       });
     })
   );
@@ -183,16 +207,14 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     loadCollab,
     wrap(async (req, res) => {
-      if (req.collab.status !== "funded") {
-        store.assertCanFund(req.collab, req.user);
-        const result = await payments.confirmFunding({ collab: req.collab, payer: req.user });
-        if (result.funded) {
-          store.markFunded(req.collab, req.user, result.meta);
-        } else {
-          throw store.httpError(402, "Payment hasn't completed yet.");
-        }
+      let collab = req.collab;
+      if (collab.status !== "funded") {
+        store.assertCanFund(collab, req.user);
+        const result = await payments.confirmFunding({ collab, payer: req.user });
+        if (!result.funded) throw store.httpError(402, "Payment hasn't completed yet.");
+        collab = await store.markFunded(collab, req.user, result.meta);
       }
-      res.json({ funded: true, collab: store.collabView(req.collab, req.user) });
+      res.json({ funded: true, collab: await store.collabView(collab, req.user) });
     })
   );
 
@@ -203,13 +225,18 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     wrap(async (req, res) => {
       const { token } = req.body ?? {};
       if (!token) throw store.httpError(400, "Scanned token is required.");
-      const { collab, bothPresent } = store.recordCheckIn(req.collab, req.user, token);
-      if (bothPresent && collab.status === "funded") {
-        const payee = store.getUser(collab.payeeId);
-        const result = await payments.release({ collab, payee });
-        store.markReleased(collab, result);
+      let { collab, bothPresent } = await store.recordCheckIn(req.collab, req.user, token);
+      if (bothPresent && (await store.claimRelease(collab.id))) {
+        try {
+          const payee = await store.getUser(collab.payeeId);
+          const result = await payments.release({ collab, payee });
+          collab = await store.markReleased(collab, result);
+        } catch (err) {
+          await store.revertRelease(collab.id);
+          throw err;
+        }
       }
-      res.json({ collab: store.collabView(collab, req.user) });
+      res.json({ collab: await store.collabView(collab, req.user) });
     })
   );
 
@@ -221,11 +248,12 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
       store.assertCanCancel(req.collab, req.user);
       let refundMeta = { refunded: false };
       if (req.collab.payment.heldCents > 0) {
-        const payer = store.getUser(req.collab.payerId);
+        const payer = await store.getUser(req.collab.payerId);
         const { refundId } = await payments.refund({ collab: req.collab, payer });
         refundMeta = { refunded: true, refundId };
       }
-      res.json({ collab: store.collabView(store.markCancelled(req.collab, req.user, refundMeta), req.user) });
+      const collab = await store.markCancelled(req.collab, req.user, refundMeta);
+      res.json({ collab: await store.collabView(collab, req.user) });
     })
   );
 
