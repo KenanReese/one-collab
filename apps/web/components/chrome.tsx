@@ -11,6 +11,9 @@ export function Nav({ cta = true }: { cta?: boolean }) {
           <span className="text-lg font-bold tracking-tight text-white">One Collab</span>
         </Link>
         <nav className="flex items-center gap-6 text-sm text-zinc-300">
+          <Link href="/#the-app" className="hidden hover:text-white sm:block">
+            The app
+          </Link>
           <Link href="/#how-it-works" className="hidden hover:text-white sm:block">
             How it works
           </Link>

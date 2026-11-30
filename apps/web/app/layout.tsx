@@ -14,22 +14,22 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
-  title: "One Collab (OC) — Book collabs. Lock deposits. Get paid safely.",
+  title: "One Collab (OC) — The social app where booking is safe.",
   description:
-    "One Collab protects both sides of a booking: lock a deposit in escrow, set a schedule, scan in together, and the payment releases automatically.",
+    "Post your work, build a following, chat with clients, and lock payments in escrow until both of you scan in at the meetup. Discover and get paid — safely.",
   openGraph: {
-    title: "One Collab (OC) — Book collabs. Lock deposits. Get paid safely.",
+    title: "One Collab (OC) — The social app where booking is safe.",
     description:
-      "Escrow-protected bookings for photographers, studios, promoters, barbers, trainers, DJs and more. Scan in together and the payment releases automatically.",
+      "Portfolios, DMs, and a calendar — with escrow-protected bookings, QR check-in, and dispute protection built in. For photographers, studios, promoters, barbers, trainers, DJs and more.",
     siteName: "One Collab",
     type: "website",
     images: [{ url: "/og.jpg", width: 1200, height: 630, alt: "One Collab — Book collabs. Lock deposits. Get paid safely." }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "One Collab (OC) — Book collabs. Lock deposits. Get paid safely.",
+    title: "One Collab (OC) — The social app where booking is safe.",
     description:
-      "Escrow-protected bookings: lock the deposit, scan in together, get paid automatically.",
+      "Discover creators, chat, book, and lock payment in escrow until you both scan in. Get discovered and get paid.",
     images: ["/og.jpg"],
   },
 };
