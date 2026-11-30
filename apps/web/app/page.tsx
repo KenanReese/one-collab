@@ -1,5 +1,33 @@
+import Image from "next/image";
 import Link from "next/link";
 import { Nav, Footer } from "@/components/chrome";
+
+const showcases = [
+  {
+    src: "/images/photographer-family.jpg",
+    alt: "A photographer greeting a family at a golden-hour photo session",
+    who: "Photographers × families",
+    line: "Session booked, deposit locked, everyone shows up.",
+  },
+  {
+    src: "/images/engineer-singer.jpg",
+    alt: "A studio engineer fist-bumping a singer arriving at the studio",
+    who: "Engineers × artists",
+    line: "Studio time is paid the moment the session starts.",
+  },
+  {
+    src: "/images/promoter-artist.jpg",
+    alt: "A club promoter welcoming a rap artist on stage in front of a crowd",
+    who: "Promoters × performers",
+    line: "No ghosted bookings. The show goes on.",
+  },
+  {
+    src: "/images/beautician-client.jpg",
+    alt: "A beautician welcoming a client with a confirmed booking",
+    who: "Beauty pros × clients",
+    line: "No-shows stop costing you money.",
+  },
+];
 
 const steps = [
   {
@@ -59,8 +87,9 @@ export default function Home() {
               Book collabs without getting <span className="text-emerald-400">burned</span>.
             </h1>
             <p className="mx-auto mt-6 max-w-2xl text-lg text-zinc-400">
-              One Collab holds the payment in escrow until both of you scan in at the meetup. The
-              promoter knows the artist will show. The artist knows the money is real.
+              One Collab holds the payment in escrow until both of you scan in at the meetup.
+              Photographers, studios, promoters, beauty pros — the client knows the pro will show,
+              and the pro knows the money is real.
             </p>
             <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
               <Link
@@ -76,6 +105,36 @@ export default function Home() {
                 See how it works
               </Link>
             </div>
+          </div>
+        </section>
+
+        {/* Who it's for */}
+        <section className="mx-auto max-w-6xl px-6 pb-8">
+          <h2 className="text-center text-3xl font-bold text-white sm:text-4xl">
+            For everyone offering a service
+          </h2>
+          <p className="mx-auto mt-3 max-w-2xl text-center text-zinc-400">
+            If money meets a meetup, One Collab protects it — on both sides of the handshake.
+          </p>
+          <div className="mt-12 grid gap-6 sm:grid-cols-2">
+            {showcases.map((s) => (
+              <figure
+                key={s.who}
+                className="group relative overflow-hidden rounded-3xl border border-white/10"
+              >
+                <Image
+                  src={s.src}
+                  alt={s.alt}
+                  width={1536}
+                  height={1024}
+                  className="aspect-[3/2] w-full object-cover transition duration-500 group-hover:scale-105"
+                />
+                <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/95 via-zinc-950/60 to-transparent p-6 pt-16">
+                  <p className="text-sm font-bold uppercase tracking-wide text-emerald-300">{s.who}</p>
+                  <p className="mt-1 text-lg font-semibold text-white">{s.line}</p>
+                </figcaption>
+              </figure>
+            ))}
           </div>
         </section>
 
