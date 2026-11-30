@@ -1,0 +1,135 @@
+import React, { useState } from "react";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text } from "react-native";
+import { api } from "../api";
+import { Button, ErrorBanner, Input } from "../components";
+import { colors } from "../theme";
+
+export function NewCollabScreen({
+  token,
+  onCreated,
+  onBack,
+}: {
+  token: string;
+  onCreated: (id: string) => void;
+  onBack: () => void;
+}) {
+  const [form, setForm] = useState({
+    payeeEmail: "",
+    title: "",
+    description: "",
+    amount: "",
+    deposit: "",
+    scheduledAt: "",
+    location: "",
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    setError(null);
+    const amount = parseFloat(form.amount);
+    if (!form.payeeEmail || !form.title || !amount || !form.scheduledAt) {
+      setError("Collaborator email, title, amount and date are required.");
+      return;
+    }
+    const scheduled = new Date(form.scheduledAt);
+    if (Number.isNaN(scheduled.getTime())) {
+      setError("Enter the date as YYYY-MM-DD HH:MM (e.g. 2026-12-15 21:00).");
+      return;
+    }
+    setBusy(true);
+    try {
+      const amountCents = Math.round(amount * 100);
+      const depositCents = form.deposit ? Math.round(parseFloat(form.deposit) * 100) : amountCents;
+      const { collab } = await api.createCollab(token, {
+        payeeEmail: form.payeeEmail.trim(),
+        title: form.title,
+        description: form.description || undefined,
+        amountCents,
+        depositCents,
+        scheduledAt: scheduled.toISOString(),
+        location: form.location || undefined,
+      });
+      onCreated(collab.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create collab.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <Text style={styles.back} onPress={onBack}>
+          ‹ Back
+        </Text>
+        <Text style={styles.title}>New collab</Text>
+        <Text style={styles.subtitle}>
+          Propose the booking. Once they accept, you lock the deposit and it's protected.
+        </Text>
+
+        <ErrorBanner message={error} />
+        <Input
+          label="Collaborator's email"
+          placeholder="artist@example.com"
+          keyboardType="email-address"
+          value={form.payeeEmail}
+          onChangeText={(payeeEmail) => setForm({ ...form, payeeEmail })}
+        />
+        <Input
+          label="Title"
+          placeholder="Live set at Warehouse 9"
+          autoCapitalize="sentences"
+          value={form.title}
+          onChangeText={(title) => setForm({ ...form, title })}
+        />
+        <Input
+          label="Total amount (USD)"
+          placeholder="300"
+          keyboardType="decimal-pad"
+          value={form.amount}
+          onChangeText={(amount) => setForm({ ...form, amount })}
+        />
+        <Input
+          label="Deposit (USD, defaults to full amount)"
+          placeholder="300"
+          keyboardType="decimal-pad"
+          value={form.deposit}
+          onChangeText={(deposit) => setForm({ ...form, deposit })}
+        />
+        <Input
+          label="When (YYYY-MM-DD HH:MM)"
+          placeholder="2026-12-15 21:00"
+          value={form.scheduledAt}
+          onChangeText={(scheduledAt) => setForm({ ...form, scheduledAt })}
+        />
+        <Input
+          label="Location"
+          placeholder="Warehouse 9, Detroit"
+          autoCapitalize="words"
+          value={form.location}
+          onChangeText={(location) => setForm({ ...form, location })}
+        />
+        <Input
+          label="Details (optional)"
+          placeholder="Set length, equipment, arrival time…"
+          autoCapitalize="sentences"
+          multiline
+          value={form.description}
+          onChangeText={(description) => setForm({ ...form, description })}
+        />
+        <Button title="Propose collab" onPress={submit} busy={busy} />
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { padding: 20, paddingBottom: 60, paddingTop: 64 },
+  back: { color: colors.accent, fontSize: 16, marginBottom: 12 },
+  title: { color: colors.text, fontSize: 28, fontWeight: "800" },
+  subtitle: { color: colors.muted, fontSize: 14, marginBottom: 20, marginTop: 6 },
+});

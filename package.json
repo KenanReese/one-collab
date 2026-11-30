@@ -1,0 +1,17 @@
+{
+  "name": "one-collab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One Collab (OC) — connect, lock deposits, schedule, and collaborate safely.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "api": "npm run dev -w @oc/api",
+    "web": "npm run dev -w @oc/web",
+    "mobile": "npm run start -w @oc/mobile",
+    "test:api": "npm run test -w @oc/api",
+    "build:web": "npm run build -w @oc/web"
+  }
+}

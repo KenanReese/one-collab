@@ -1,0 +1,43 @@
+import Link from "next/link";
+
+export function Nav({ cta = true }: { cta?: boolean }) {
+  return (
+    <header className="sticky top-0 z-20 border-b border-white/10 bg-zinc-950/80 backdrop-blur">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
+        <Link href="/" className="flex items-center gap-2">
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-400 font-black text-zinc-950">
+            OC
+          </span>
+          <span className="text-lg font-bold tracking-tight text-white">One Collab</span>
+        </Link>
+        <nav className="flex items-center gap-6 text-sm text-zinc-300">
+          <Link href="/#how-it-works" className="hidden hover:text-white sm:block">
+            How it works
+          </Link>
+          <Link href="/#features" className="hidden hover:text-white sm:block">
+            Features
+          </Link>
+          <Link href="/login" className="hover:text-white">
+            Log in
+          </Link>
+          {cta && (
+            <Link
+              href="/signup"
+              className="rounded-lg bg-emerald-400 px-4 py-2 font-semibold text-zinc-950 transition hover:bg-emerald-300"
+            >
+              Get started
+            </Link>
+          )}
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+export function Footer() {
+  return (
+    <footer className="border-t border-white/10 py-10 text-center text-sm text-zinc-500">
+      <p>© One Collab. Book with confidence.</p>
+    </footer>
+  );
+}
