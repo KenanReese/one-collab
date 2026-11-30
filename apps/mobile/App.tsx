@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { StripeProvider } from "@stripe/stripe-react-native";
 import { api, session, type Collab, type PaymentsConfig, type PublicUser, type User } from "./src/api";
+import { registerForPush } from "./src/notifications";
 import { colors } from "./src/theme";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
@@ -54,6 +55,7 @@ export default function App() {
           const { user } = await api.me(stored);
           setToken(stored);
           setMe(user);
+          registerForPush(stored);
         } catch {
           await session.clear();
         }
@@ -84,6 +86,7 @@ export default function App() {
         <AuthScreen
           onSignedIn={async (t) => {
             setToken(t);
+            registerForPush(t);
             try {
               const { user } = await api.me(t);
               setMe(user);

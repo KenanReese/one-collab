@@ -75,7 +75,7 @@ export async function getProfile(userId, viewerId) {
       [userId]
     ),
     query(`SELECT 1 FROM follows WHERE follower_id = $1 AND followee_id = $2`, [viewerId, userId]),
-    postsForUser(userId),
+    postsForUser(userId, viewerId),
   ]);
   return {
     user: publicUser(user),
@@ -115,6 +115,60 @@ export async function unfollow(followerId, followeeId) {
   await query(`DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2`, [followerId, followeeId]);
 }
 
+// ---------- reactions ----------
+
+export const REACTION_KINDS = ["like", "heart", "sad"];
+
+function emptyReactions() {
+  return { reactions: { like: 0, heart: 0, sad: 0 }, myReaction: null };
+}
+
+/** Batch-load reaction counts, the viewer's own reaction, and comment counts. */
+async function reactionsFor(postIds, viewerId) {
+  const map = new Map(postIds.map((id) => [id, { ...emptyReactions(), commentCount: 0 }]));
+  if (postIds.length === 0) return map;
+  const [counts, mine, commentCounts] = await Promise.all([
+    query(
+      `SELECT post_id, kind, count(*)::int AS n FROM reactions WHERE post_id = ANY($1) GROUP BY post_id, kind`,
+      [postIds]
+    ),
+    query(`SELECT post_id, kind FROM reactions WHERE user_id = $2 AND post_id = ANY($1)`, [postIds, viewerId]),
+    query(`SELECT post_id, count(*)::int AS n FROM comments WHERE post_id = ANY($1) GROUP BY post_id`, [postIds]),
+  ]);
+  for (const r of counts.rows) map.get(r.post_id).reactions[r.kind] = r.n;
+  for (const r of mine.rows) map.get(r.post_id).myReaction = r.kind;
+  for (const r of commentCounts.rows) map.get(r.post_id).commentCount = r.n;
+  return map;
+}
+
+/**
+ * Set, switch, or toggle off the viewer's reaction on a post.
+ * Same kind twice removes it; a different kind replaces it.
+ */
+export async function react(userId, postId, kind) {
+  if (!REACTION_KINDS.includes(kind)) {
+    throw httpError(400, `kind must be one of: ${REACTION_KINDS.join(", ")}.`);
+  }
+  if (!UUID_RE.test(postId ?? "")) throw httpError(404, "Post not found.");
+  const { rows: post } = await query(`SELECT id FROM posts WHERE id = $1`, [postId]);
+  if (!post[0]) throw httpError(404, "Post not found.");
+
+  const { rows: existing } = await query(
+    `SELECT kind FROM reactions WHERE post_id = $1 AND user_id = $2`,
+    [postId, userId]
+  );
+  if (existing[0]?.kind === kind) {
+    await query(`DELETE FROM reactions WHERE post_id = $1 AND user_id = $2`, [postId, userId]);
+  } else {
+    await query(
+      `INSERT INTO reactions (post_id, user_id, kind) VALUES ($1, $2, $3)
+       ON CONFLICT (post_id, user_id) DO UPDATE SET kind = EXCLUDED.kind, created_at = now()`,
+      [postId, userId, kind]
+    );
+  }
+  return (await reactionsFor([postId], userId)).get(postId);
+}
+
 // ---------- posts ----------
 
 const POST_SELECT = `
@@ -147,7 +201,7 @@ export async function createPost(userId, { imageUrl, caption }) {
     [randomUUID(), userId, imageUrl, (caption ?? "").trim()]
   );
   const { rows: full } = await query(`${POST_SELECT} WHERE p.id = $1`, [rows[0].id]);
-  return postRow(full[0], userId);
+  return { ...postRow(full[0], userId), ...emptyReactions(), commentCount: 0 };
 }
 
 export async function deletePost(userId, postId) {
@@ -155,20 +209,87 @@ export async function deletePost(userId, postId) {
   if (!rows[0]) throw httpError(404, "Post not found.");
 }
 
-/** Global public feed, newest first (follow-weighted feeds come later). */
-export async function feed(viewerId, { limit = 50 } = {}) {
-  const { rows } = await query(`${POST_SELECT} ORDER BY p.created_at DESC LIMIT $1`, [limit]);
-  const followedIds = new Set(
-    (await query(`SELECT followee_id FROM follows WHERE follower_id = $1`, [viewerId])).rows.map(
-      (r) => r.followee_id
-    )
-  );
-  return rows.map((r) => ({ ...postRow(r, viewerId), isFollowing: followedIds.has(r.user_id) }));
+/**
+ * Feed, newest first. scope "all" = everyone; scope "following" = people the
+ * viewer follows plus their own posts.
+ */
+export async function feed(viewerId, { limit = 50, scope = "all" } = {}) {
+  const base =
+    scope === "following"
+      ? `${POST_SELECT}
+         WHERE p.user_id IN (SELECT followee_id FROM follows WHERE follower_id = $2 UNION SELECT $2)
+         ORDER BY p.created_at DESC LIMIT $1`
+      : `${POST_SELECT} ORDER BY p.created_at DESC LIMIT $1`;
+  const params = scope === "following" ? [limit, viewerId] : [limit];
+  const { rows } = await query(base, params);
+  const [followedRes, rx] = await Promise.all([
+    query(`SELECT followee_id FROM follows WHERE follower_id = $1`, [viewerId]),
+    reactionsFor(rows.map((r) => r.id), viewerId),
+  ]);
+  const followedIds = new Set(followedRes.rows.map((r) => r.followee_id));
+  return rows.map((r) => ({
+    ...postRow(r, viewerId),
+    ...rx.get(r.id),
+    isFollowing: followedIds.has(r.user_id),
+  }));
 }
 
-export async function postsForUser(userId) {
+export async function postsForUser(userId, viewerId = userId) {
   const { rows } = await query(`${POST_SELECT} WHERE p.user_id = $1 ORDER BY p.created_at DESC`, [userId]);
-  return rows.map((r) => postRow(r, userId));
+  const rx = await reactionsFor(rows.map((r) => r.id), viewerId);
+  return rows.map((r) => ({ ...postRow(r, viewerId), ...rx.get(r.id) }));
+}
+
+// ---------- comments ----------
+
+const COMMENT_SELECT = `
+  SELECT c.*, u.name, u.handle, u.email, u.bio, u.avatar_url, u.created_at AS user_created_at
+  FROM comments c JOIN users u ON u.id = c.user_id`;
+
+function commentRow(row, viewerId) {
+  return {
+    id: row.id,
+    postId: row.post_id,
+    body: row.body,
+    mine: row.user_id === viewerId,
+    createdAt: row.created_at.toISOString(),
+    user: publicUser({
+      id: row.user_id,
+      name: row.name,
+      handle: row.handle,
+      email: row.email,
+      bio: row.bio,
+      avatarUrl: row.avatar_url,
+      createdAt: row.user_created_at.toISOString(),
+    }),
+  };
+}
+
+export async function addComment(userId, postId, body) {
+  if (!UUID_RE.test(postId ?? "")) throw httpError(404, "Post not found.");
+  if (!body || !body.trim()) throw httpError(400, "Comment can't be empty.");
+  const { rows: post } = await query(`SELECT id FROM posts WHERE id = $1`, [postId]);
+  if (!post[0]) throw httpError(404, "Post not found.");
+  const { rows } = await query(
+    `INSERT INTO comments (id, post_id, user_id, body) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [randomUUID(), postId, userId, body.trim().slice(0, 1000)]
+  );
+  const { rows: full } = await query(`${COMMENT_SELECT} WHERE c.id = $1`, [rows[0].id]);
+  return commentRow(full[0], userId);
+}
+
+export async function commentsForPost(postId, viewerId) {
+  if (!UUID_RE.test(postId ?? "")) throw httpError(404, "Post not found.");
+  const { rows } = await query(`${COMMENT_SELECT} WHERE c.post_id = $1 ORDER BY c.created_at ASC`, [postId]);
+  return rows.map((r) => commentRow(r, viewerId));
+}
+
+export async function deleteComment(userId, commentId) {
+  const { rows } = await query(
+    `DELETE FROM comments WHERE id = $1 AND user_id = $2 RETURNING id`,
+    [commentId, userId]
+  );
+  if (!rows[0]) throw httpError(404, "Comment not found.");
 }
 
 // ---------- messages ----------

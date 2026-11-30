@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { useStripe } from "@stripe/stripe-react-native";
 import * as WebBrowser from "expo-web-browser";
@@ -23,6 +23,8 @@ export function CollabDetailScreen({
   const [busy, setBusy] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [payoutStatus, setPayoutStatus] = useState<PayoutStatus | null>(null);
+  const [disputeReason, setDisputeReason] = useState("");
+  const [showDisputeForm, setShowDisputeForm] = useState(false);
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const refresh = useCallback(async () => {
@@ -95,6 +97,51 @@ export function CollabDetailScreen({
       setPayoutStatus(status);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start payout setup.");
+    }
+  }
+
+  async function openDispute() {
+    if (!disputeReason.trim()) {
+      setError("Describe what went wrong.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { collab } = await api.openDispute(token, collabId, disputeReason.trim());
+      setCollab(collab);
+      setShowDisputeForm(false);
+      setDisputeReason("");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the dispute.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function withdrawDispute() {
+    setBusy(true);
+    try {
+      const { collab } = await api.withdrawDispute(token, collabId);
+      setCollab(collab);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not withdraw the dispute.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resolveDispute(outcome: "refund" | "release") {
+    setBusy(true);
+    try {
+      const { collab } = await api.resolveDispute(token, collabId, outcome);
+      setCollab(collab);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resolve the dispute.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -195,6 +242,73 @@ export function CollabDetailScreen({
           </Card>
         )}
 
+        {/* Dispute / no-show flow */}
+        {collab.status === "disputed" && collab.dispute && (
+          <Card style={{ borderColor: colors.danger }}>
+            <Text style={[styles.checkinTitle, { color: colors.danger }]}>Dispute open ⚠️</Text>
+            <Text style={styles.hint}>
+              {collab.dispute.openedBy === (collab.role === "payer" ? collab.payer.id : collab.payee.id)
+                ? "You reported:"
+                : `${other.name} reported:`}{" "}
+              “{collab.dispute.reason}”
+            </Text>
+            <Text style={[styles.hint, { marginTop: 8 }]}>
+              Escrow is frozen. {money(collab.payment.heldCents)} stays locked until this is resolved.
+            </Text>
+            <View style={{ gap: 10, marginTop: 14 }}>
+              {collab.dispute.openedBy === (collab.role === "payer" ? collab.payer.id : collab.payee.id) ? (
+                <Button title="Withdraw dispute" onPress={withdrawDispute} variant="secondary" busy={busy} />
+              ) : (
+                <>
+                  <Text style={styles.hint}>Resolve it by choosing where the money goes:</Text>
+                  <Button
+                    title={`Refund ${collab.payer.name} (money back)`}
+                    onPress={() => resolveDispute("refund")}
+                    variant="secondary"
+                    busy={busy}
+                  />
+                  <Button
+                    title={`Release payment to ${collab.payee.name}`}
+                    onPress={() => resolveDispute("release")}
+                    busy={busy}
+                  />
+                </>
+              )}
+            </View>
+          </Card>
+        )}
+
+        {collab.status === "cancelled" && collab.dispute?.resolution === "refund" && (
+          <Card>
+            <Text style={styles.checkinTitle}>Dispute resolved</Text>
+            <Text style={styles.hint}>The deposit was refunded to {collab.payer.name}.</Text>
+          </Card>
+        )}
+
+        {collab.status === "funded" && !showDisputeForm && (
+          <Button title="Report a problem / no-show" onPress={() => setShowDisputeForm(true)} variant="danger" />
+        )}
+        {collab.status === "funded" && showDisputeForm && (
+          <Card style={{ borderColor: colors.danger }}>
+            <Text style={styles.checkinTitle}>Report a problem</Text>
+            <Text style={styles.hint}>
+              This freezes the {money(collab.payment.heldCents)} in escrow until the dispute is resolved.
+            </Text>
+            <TextInput
+              style={styles.disputeInput}
+              placeholder="What went wrong? (e.g. they never showed up)"
+              placeholderTextColor={colors.muted}
+              value={disputeReason}
+              onChangeText={setDisputeReason}
+              multiline
+            />
+            <View style={{ gap: 10 }}>
+              <Button title="Open dispute" onPress={openDispute} variant="danger" busy={busy} />
+              <Button title="Never mind" onPress={() => setShowDisputeForm(false)} variant="secondary" />
+            </View>
+          </Card>
+        )}
+
         {["proposed", "accepted", "funded"].includes(collab.status) && (
           <Button title="Cancel collab" onPress={() => act("cancel")} variant="danger" busy={busy} />
         )}
@@ -260,6 +374,19 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: 16, justifyContent: "space-between", paddingVertical: 6 },
   hint: { color: colors.muted, fontSize: 14, lineHeight: 20 },
   checkinTitle: { color: colors.text, fontSize: 17, fontWeight: "700", marginBottom: 6 },
+  disputeInput: {
+    backgroundColor: colors.bg,
+    borderColor: colors.border,
+    borderRadius: 12,
+    borderWidth: 1,
+    color: colors.text,
+    fontSize: 14,
+    marginVertical: 12,
+    minHeight: 70,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    textAlignVertical: "top",
+  },
   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: "700", marginBottom: 10, marginTop: 24 },
   historyRow: { paddingVertical: 10 },
   modalBackdrop: {

@@ -2,9 +2,12 @@ import express from "express";
 import cors from "cors";
 import * as store from "./store.js";
 import * as social from "./social.js";
+import { sendPush } from "./push.js";
 import { signToken, verifyToken, verifyPassword } from "./auth.js";
 import { createPaymentProvider } from "./payments/index.js";
 import { feePct } from "./payments/fees.js";
+
+const money = (cents) => `$${(cents / 100).toFixed(2)}`;
 
 export function createApp({ payments = createPaymentProvider() } = {}) {
   const app = express();
@@ -93,6 +96,15 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
 
   app.get("/api/users/me", auth, (req, res) => res.json({ user: me(req.user) }));
 
+  app.post(
+    "/api/users/me/push-token",
+    auth,
+    wrap(async (req, res) => {
+      await store.setPushToken(req.user.id, req.body?.token);
+      res.json({ ok: true });
+    })
+  );
+
   // ---------- social ----------
 
   app.patch(
@@ -133,7 +145,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/feed",
     auth,
     wrap(async (req, res) => {
-      res.json({ posts: await social.feed(req.user.id) });
+      const scope = req.query.scope === "following" ? "following" : "all";
+      res.json({ posts: await social.feed(req.user.id, { scope }) });
     })
   );
 
@@ -152,6 +165,39 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       await social.deletePost(req.user.id, req.params.id);
+      res.json({ ok: true });
+    })
+  );
+
+  app.post(
+    "/api/posts/:id/react",
+    auth,
+    wrap(async (req, res) => {
+      res.json(await social.react(req.user.id, req.params.id, req.body?.kind));
+    })
+  );
+
+  app.get(
+    "/api/posts/:id/comments",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ comments: await social.commentsForPost(req.params.id, req.user.id) });
+    })
+  );
+
+  app.post(
+    "/api/posts/:id/comments",
+    auth,
+    wrap(async (req, res) => {
+      res.status(201).json({ comment: await social.addComment(req.user.id, req.params.id, req.body?.body) });
+    })
+  );
+
+  app.delete(
+    "/api/comments/:id",
+    auth,
+    wrap(async (req, res) => {
+      await social.deleteComment(req.user.id, req.params.id);
       res.json({ ok: true });
     })
   );
@@ -202,7 +248,10 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/messages/:userId",
     auth,
     wrap(async (req, res) => {
-      res.status(201).json({ message: await social.sendMessage(req.user.id, req.params.userId, req.body?.body) });
+      const message = await social.sendMessage(req.user.id, req.params.userId, req.body?.body);
+      const recipient = await store.getUser(req.params.userId);
+      sendPush(recipient, `${req.user.name} 💬`, message.body.slice(0, 120), { chatUserId: req.user.id });
+      res.status(201).json({ message });
     })
   );
 
@@ -262,6 +311,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
         scheduledAt,
         location,
       });
+      const payee = await store.getUser(collab.payeeId);
+      sendPush(payee, "New booking request 📩", `${req.user.name} wants to book “${collab.title}” for ${money(collab.amountCents)}.`, { collabId: collab.id });
       res.status(201).json({ collab: await store.collabView(collab, req.user) });
     })
   );
@@ -295,6 +346,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
         throw store.httpError(409, "Finish payout setup before accepting so the money has somewhere to go.");
       }
       const collab = await store.acceptCollab(req.collab, req.user);
+      const payer = await store.getUser(collab.payerId);
+      sendPush(payer, "Collab accepted ✅", `${req.user.name} accepted “${collab.title}”. Lock the deposit to secure it.`, { collabId: collab.id });
       res.json({ collab: await store.collabView(collab, req.user) });
     })
   );
@@ -309,6 +362,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
       let collab = req.collab;
       if (result.funded) {
         collab = await store.markFunded(req.collab, req.user, result.meta);
+        const payee = await store.getUser(collab.payeeId);
+        sendPush(payee, "Deposit locked 🔒", `${money(collab.amountCents)} is secured in escrow for “${collab.title}”.`, { collabId: collab.id });
       } else if (result.meta?.paymentIntentId) {
         await store.setPaymentMeta(req.collab.id, result.meta);
       }
@@ -350,6 +405,9 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
           const payee = await store.getUser(collab.payeeId);
           const result = await payments.release({ collab, payee });
           collab = await store.markReleased(collab, result);
+          sendPush(payee, "You got paid 🎉", `${money(collab.amountCents - (collab.payment.feeCents ?? 0))} released for “${collab.title}”.`, { collabId: collab.id });
+          const payer = await store.getUser(collab.payerId);
+          sendPush(payer, "Collab completed ✅", `Both of you scanned in — payment for “${collab.title}” was released.`, { collabId: collab.id });
         } catch (err) {
           await store.revertRelease(collab.id);
           throw err;
@@ -372,6 +430,60 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
         refundMeta = { refunded: true, refundId };
       }
       const collab = await store.markCancelled(req.collab, req.user, refundMeta);
+      const other = await store.getUser(collab.payerId === req.user.id ? collab.payeeId : collab.payerId);
+      sendPush(other, "Collab cancelled", `“${collab.title}” was cancelled${refundMeta.refunded ? " — the deposit was refunded" : ""}.`, { collabId: collab.id });
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  // ---------- disputes ----------
+
+  app.post(
+    "/api/collabs/:id/dispute",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const collab = await store.openDispute(req.collab, req.user, req.body?.reason);
+      const other = await store.getUser(collab.payerId === req.user.id ? collab.payeeId : collab.payerId);
+      sendPush(other, "Dispute opened ⚠️", `${req.user.name} reported a problem on “${collab.title}”. Escrow is frozen until it's resolved.`, { collabId: collab.id });
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/dispute/withdraw",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const collab = await store.withdrawDispute(req.collab, req.user);
+      const other = await store.getUser(collab.payerId === req.user.id ? collab.payeeId : collab.payerId);
+      sendPush(other, "Dispute withdrawn", `The dispute on “${collab.title}” was withdrawn. Escrow is active again.`, { collabId: collab.id });
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/dispute/resolve",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const outcome = req.body?.outcome;
+      store.assertCanResolveDispute(req.collab, req.user, outcome);
+      const payer = await store.getUser(req.collab.payerId);
+      const payee = await store.getUser(req.collab.payeeId);
+      let paymentMeta = {};
+      if (req.collab.payment.heldCents > 0) {
+        paymentMeta =
+          outcome === "refund"
+            ? await payments.refund({ collab: req.collab, payer })
+            : await payments.release({ collab: req.collab, payee });
+      }
+      const collab = await store.resolveDispute(req.collab, req.user, outcome, paymentMeta);
+      if (outcome === "refund") {
+        sendPush(payer, "Dispute resolved — refund issued 💸", `Your ${money(collab.amountCents)} for “${collab.title}” is coming back to you.`, { collabId: collab.id });
+      } else {
+        sendPush(payee, "Dispute resolved — you got paid 🎉", `${money(collab.amountCents - (collab.payment.feeCents ?? 0))} released for “${collab.title}”.`, { collabId: collab.id });
+      }
       res.json({ collab: await store.collabView(collab, req.user) });
     })
   );

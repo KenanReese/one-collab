@@ -16,7 +16,7 @@ export type Collab = {
   depositCents: number;
   scheduledAt: string;
   location: string;
-  status: "proposed" | "accepted" | "funded" | "completed" | "cancelled";
+  status: "proposed" | "accepted" | "funded" | "completed" | "cancelled" | "disputed";
   role: "payer" | "payee";
   payer: { name: string; email: string };
   payee: { name: string; email: string };

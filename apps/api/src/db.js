@@ -84,6 +84,29 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE INDEX IF NOT EXISTS posts_user_idx ON posts (user_id);
 CREATE INDEX IF NOT EXISTS posts_created_idx ON posts (created_at DESC);
 
+CREATE TABLE IF NOT EXISTS reactions (
+  post_id uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users(id),
+  kind text NOT NULL CHECK (kind IN ('like', 'heart', 'sad')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (post_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS reactions_post_idx ON reactions (post_id);
+
+CREATE TABLE IF NOT EXISTS comments (
+  id uuid PRIMARY KEY,
+  post_id uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users(id),
+  body text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS comments_post_idx ON comments (post_id, created_at);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS push_token text;
+ALTER TABLE collabs ADD COLUMN IF NOT EXISTS dispute jsonb;
+
 CREATE TABLE IF NOT EXISTS follows (
   follower_id uuid NOT NULL REFERENCES users(id),
   followee_id uuid NOT NULL REFERENCES users(id),

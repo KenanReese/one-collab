@@ -308,12 +308,181 @@ test("social: profiles, posts, follows, and messaging", async () => {
   assert.equal(convos.body.conversations[0].user.name, "Ava Artist");
   assert.equal(convos.body.conversations[0].lastMessage.body, "Yes! Send the collab.");
 
+  // Reactions: heart it, switch to like, toggle off.
+  const postId = post.body.post.id;
+  const heart = await api(`/api/posts/${postId}/react`, {
+    method: "POST",
+    token: pat.body.token,
+    body: { kind: "heart" },
+  });
+  assert.equal(heart.body.reactions.heart, 1);
+  assert.equal(heart.body.myReaction, "heart");
+
+  const switched = await api(`/api/posts/${postId}/react`, {
+    method: "POST",
+    token: pat.body.token,
+    body: { kind: "like" },
+  });
+  assert.equal(switched.body.reactions.heart, 0);
+  assert.equal(switched.body.reactions.like, 1);
+  assert.equal(switched.body.myReaction, "like");
+
+  const toggledOff = await api(`/api/posts/${postId}/react`, {
+    method: "POST",
+    token: pat.body.token,
+    body: { kind: "like" },
+  });
+  assert.equal(toggledOff.body.reactions.like, 0);
+  assert.equal(toggledOff.body.myReaction, null);
+
+  const badKind = await api(`/api/posts/${postId}/react`, {
+    method: "POST",
+    token: pat.body.token,
+    body: { kind: "angry" },
+  });
+  assert.equal(badKind.status, 400);
+
+  // Comments.
+  const comment = await api(`/api/posts/${postId}/comments`, {
+    method: "POST",
+    token: pat.body.token,
+    body: { body: "This set was unreal 🔥" },
+  });
+  assert.equal(comment.status, 201);
+  const commentsList = await api(`/api/posts/${postId}/comments`, { token: ava.body.token });
+  assert.equal(commentsList.body.comments.length, 1);
+  assert.equal(commentsList.body.comments[0].user.name, "Pat Promoter");
+  assert.equal(commentsList.body.comments[0].mine, false);
+
+  const feedWithCounts = await api("/api/feed", { token: pat.body.token });
+  assert.equal(feedWithCounts.body.posts[0].commentCount, 1);
+
+  // Follow-only feed: pat follows ava -> sees her post; ava follows nobody -> sees only her own.
+  await api(`/api/profiles/${ava.body.user.id}/follow`, { method: "POST", token: pat.body.token });
+  const followingFeed = await api("/api/feed?scope=following", { token: pat.body.token });
+  assert.equal(followingFeed.body.posts.length, 1);
+  await api(`/api/profiles/${ava.body.user.id}/unfollow`, { method: "POST", token: pat.body.token });
+  const emptyFollowing = await api("/api/feed?scope=following", { token: pat.body.token });
+  assert.equal(emptyFollowing.body.posts.length, 0);
+
   // Unfollow works.
   const unfollowed = await api(`/api/profiles/${ava.body.user.id}/unfollow`, {
     method: "POST",
     token: pat.body.token,
   });
   assert.equal(unfollowed.body.isFollowing, false);
+});
+
+test("dispute flow: open, withdraw, re-open, counterparty resolves with refund", async () => {
+  await reset();
+
+  const payer = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Paula Payer", email: "paula@x.com", password: "password-123" },
+  });
+  const payee = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Danny DJ", email: "danny@x.com", password: "password-123" },
+  });
+
+  const { body: created } = await api("/api/collabs", {
+    method: "POST",
+    token: payer.body.token,
+    body: { payeeEmail: "danny@x.com", title: "Rooftop set", amountCents: 20000, scheduledAt: "2026-12-20T20:00:00.000Z" },
+  });
+  const id = created.collab.id;
+  await api(`/api/collabs/${id}/accept`, { method: "POST", token: payee.body.token });
+  await api(`/api/collabs/${id}/fund`, { method: "POST", token: payer.body.token });
+
+  const opened = await api(`/api/collabs/${id}/dispute`, {
+    method: "POST",
+    token: payer.body.token,
+    body: { reason: "DJ never showed up to the venue." },
+  });
+  assert.equal(opened.body.collab.status, "disputed");
+  assert.equal(opened.body.collab.dispute.reason, "DJ never showed up to the venue.");
+
+  // Check-in is frozen while disputed.
+  const scan = await api(`/api/collabs/${id}/checkin`, {
+    method: "POST",
+    token: payer.body.token,
+    body: { token: "anything" },
+  });
+  assert.equal(scan.status, 409);
+
+  // Opener can't resolve their own dispute; the other party must.
+  const selfResolve = await api(`/api/collabs/${id}/dispute/resolve`, {
+    method: "POST",
+    token: payer.body.token,
+    body: { outcome: "refund" },
+  });
+  assert.equal(selfResolve.status, 403);
+
+  // Opener can withdraw (escrow unfreezes)...
+  const withdrawn = await api(`/api/collabs/${id}/dispute/withdraw`, { method: "POST", token: payer.body.token });
+  assert.equal(withdrawn.body.collab.status, "funded");
+  assert.equal(withdrawn.body.collab.dispute, null);
+
+  // ...and re-open; only the opener may withdraw.
+  await api(`/api/collabs/${id}/dispute`, {
+    method: "POST",
+    token: payer.body.token,
+    body: { reason: "Still a no-show." },
+  });
+  const wrongWithdraw = await api(`/api/collabs/${id}/dispute/withdraw`, { method: "POST", token: payee.body.token });
+  assert.equal(wrongWithdraw.status, 403);
+
+  // Payee concedes: refund the payer.
+  const resolved = await api(`/api/collabs/${id}/dispute/resolve`, {
+    method: "POST",
+    token: payee.body.token,
+    body: { outcome: "refund" },
+  });
+  assert.equal(resolved.body.collab.status, "cancelled");
+  assert.equal(resolved.body.collab.dispute.resolution, "refund");
+  assert.ok(resolved.body.collab.payment.refundedAt);
+
+  const payerAfter = await api("/api/users/me", { token: payer.body.token });
+  assert.equal(payerAfter.body.user.balanceCents, 50000);
+});
+
+test("dispute resolved with release pays the collaborator", async () => {
+  await reset();
+
+  const payer = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "P", email: "p2@x.com", password: "password-123" },
+  });
+  const payee = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Q", email: "q2@x.com", password: "password-123" },
+  });
+
+  const { body: created } = await api("/api/collabs", {
+    method: "POST",
+    token: payer.body.token,
+    body: { payeeEmail: "q2@x.com", title: "Shoot", amountCents: 10000, scheduledAt: "2026-12-05T10:00:00.000Z" },
+  });
+  const id = created.collab.id;
+  await api(`/api/collabs/${id}/accept`, { method: "POST", token: payee.body.token });
+  await api(`/api/collabs/${id}/fund`, { method: "POST", token: payer.body.token });
+
+  // Payee reports a problem (client no-show); payer concedes and releases payment.
+  await api(`/api/collabs/${id}/dispute`, {
+    method: "POST",
+    token: payee.body.token,
+    body: { reason: "Client never arrived; I held the slot." },
+  });
+  const resolved = await api(`/api/collabs/${id}/dispute/resolve`, {
+    method: "POST",
+    token: payer.body.token,
+    body: { outcome: "release" },
+  });
+  assert.equal(resolved.body.collab.status, "completed");
+  assert.ok(resolved.body.collab.payment.releasedAt);
+
+  const payeeAfter = await api("/api/users/me", { token: payee.body.token });
+  assert.equal(payeeAfter.body.user.balanceCents, 50000 + 10000 - 300); // minus 3% fee
 });
 
 test("passwords are stored as bcrypt hashes, never plain text", async () => {

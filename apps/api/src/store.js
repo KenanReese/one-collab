@@ -21,6 +21,7 @@ function rowToUser(row) {
     stripeAccountId: row.stripe_account_id,
     bio: row.bio ?? "",
     avatarUrl: row.avatar_url,
+    pushToken: row.push_token,
     createdAt: row.created_at.toISOString(),
   };
 }
@@ -41,6 +42,7 @@ function rowToCollab(row) {
     checkins: row.checkins,
     checkinTokens: row.checkin_tokens,
     payment: row.payment,
+    dispute: row.dispute ?? null,
     history: row.history,
     createdAt: row.created_at.toISOString(),
   };
@@ -88,6 +90,10 @@ export async function adjustBalance(userId, deltaCents) {
 
 export async function setStripeAccount(userId, accountId) {
   await query(`UPDATE users SET stripe_account_id = $2 WHERE id = $1`, [userId, accountId]);
+}
+
+export async function setPushToken(userId, token) {
+  await query(`UPDATE users SET push_token = $2 WHERE id = $1`, [userId, token ?? null]);
 }
 
 export function publicUser(user) {
@@ -270,6 +276,91 @@ export function assertCanCancel(collab, user) {
   }
 }
 
+// ---------- disputes ----------
+
+/**
+ * Either party on a funded collab can report a no-show / problem. Escrow stays
+ * frozen until the other party concedes (refund or release) or the opener withdraws.
+ */
+export async function openDispute(collab, user, reason) {
+  if (!roleOf(collab, user)) throw httpError(403, "You are not part of this collab.");
+  if (collab.status !== "funded") {
+    throw httpError(409, `Disputes can only be opened while funds are locked (currently ${collab.status}).`);
+  }
+  if (!reason || !reason.trim()) throw httpError(400, "Describe what went wrong.");
+  const dispute = {
+    openedBy: user.id,
+    reason: reason.trim().slice(0, 500),
+    openedAt: new Date().toISOString(),
+    resolution: null,
+    resolvedAt: null,
+    resolvedBy: null,
+  };
+  const { rows } = await query(
+    `UPDATE collabs SET status = 'disputed', dispute = $2::jsonb WHERE id = $1 AND status = 'funded' RETURNING id`,
+    [collab.id, JSON.stringify(dispute)]
+  );
+  if (!rows[0]) throw httpError(409, "Dispute could not be opened.");
+  await appendHistory(collab.id, event("dispute_opened", user.id, `Dispute opened: ${dispute.reason}`));
+  return getCollab(collab.id);
+}
+
+export async function withdrawDispute(collab, user) {
+  if (collab.status !== "disputed") throw httpError(409, "There is no open dispute.");
+  if (collab.dispute?.openedBy !== user.id) {
+    throw httpError(403, "Only the person who opened the dispute can withdraw it.");
+  }
+  await query(
+    `UPDATE collabs SET status = 'funded', dispute = NULL WHERE id = $1 AND status = 'disputed'`,
+    [collab.id]
+  );
+  await appendHistory(collab.id, event("dispute_withdrawn", user.id, "Dispute withdrawn — escrow active again"));
+  return getCollab(collab.id);
+}
+
+export function assertCanResolveDispute(collab, user, outcome) {
+  if (!roleOf(collab, user)) throw httpError(403, "You are not part of this collab.");
+  if (collab.status !== "disputed") throw httpError(409, "There is no open dispute.");
+  if (collab.dispute?.openedBy === user.id) {
+    throw httpError(403, "The other party must resolve the dispute (you can withdraw it).");
+  }
+  if (!["refund", "release"].includes(outcome)) {
+    throw httpError(400, "outcome must be 'refund' (money back to the payer) or 'release' (pay the collaborator).");
+  }
+}
+
+export async function resolveDispute(collab, user, outcome, paymentMeta = {}) {
+  const status = outcome === "refund" ? "cancelled" : "completed";
+  const paymentPatch =
+    outcome === "refund"
+      ? { refundedAt: new Date().toISOString(), refundId: paymentMeta.refundId ?? null, heldCents: 0 }
+      : {
+          releasedAt: new Date().toISOString(),
+          transferId: paymentMeta.transferId ?? null,
+          feeCents: paymentMeta.feeCents ?? 0,
+          heldCents: 0,
+        };
+  const dispute = {
+    ...collab.dispute,
+    resolution: outcome,
+    resolvedAt: new Date().toISOString(),
+    resolvedBy: user.id,
+  };
+  await query(
+    `UPDATE collabs SET status = $2, payment = payment || $3::jsonb, dispute = $4::jsonb WHERE id = $1`,
+    [collab.id, status, JSON.stringify(paymentPatch), JSON.stringify(dispute)]
+  );
+  await appendHistory(
+    collab.id,
+    event(
+      "dispute_resolved",
+      user.id,
+      outcome === "refund" ? "Dispute resolved — payer refunded" : "Dispute resolved — payment released"
+    )
+  );
+  return getCollab(collab.id);
+}
+
 export async function markCancelled(collab, user, { refundId = null, refunded = false } = {}) {
   const paymentPatch = refunded
     ? { refundedAt: new Date().toISOString(), refundId, heldCents: 0 }
@@ -309,6 +400,7 @@ export async function collabView(collab, user) {
     checkins: collab.checkins,
     myCheckinToken: role ? collab.checkinTokens[role] : null,
     payment: collab.payment,
+    dispute: collab.dispute ?? null,
     createdAt: collab.createdAt,
     history: collab.history,
   };

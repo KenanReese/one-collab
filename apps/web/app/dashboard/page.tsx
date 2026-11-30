@@ -22,6 +22,7 @@ const statusStyles: Record<Collab["status"], string> = {
   funded: "bg-emerald-400/15 text-emerald-300 border-emerald-400/30",
   completed: "bg-emerald-500/20 text-emerald-200 border-emerald-400/40",
   cancelled: "bg-zinc-500/15 text-zinc-400 border-zinc-500/30",
+  disputed: "bg-red-400/15 text-red-300 border-red-400/30",
 };
 
 export default function DashboardPage() {

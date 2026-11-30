@@ -17,4 +17,5 @@ export const statusColors: Record<string, string> = {
   funded: colors.accent,
   completed: colors.accent,
   cancelled: colors.muted,
+  disputed: colors.danger,
 };

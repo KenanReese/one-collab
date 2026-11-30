@@ -40,6 +40,13 @@ export type PublicUser = {
   createdAt: string;
 };
 
+export type ReactionKind = "like" | "heart" | "sad";
+
+export type ReactionSummary = {
+  reactions: Record<ReactionKind, number>;
+  myReaction: ReactionKind | null;
+};
+
 export type Post = {
   id: string;
   imageUrl: string;
@@ -47,6 +54,18 @@ export type Post = {
   createdAt: string;
   isMine: boolean;
   isFollowing?: boolean;
+  user: PublicUser;
+  reactions: Record<ReactionKind, number>;
+  myReaction: ReactionKind | null;
+  commentCount: number;
+};
+
+export type Comment = {
+  id: string;
+  postId: string;
+  body: string;
+  mine: boolean;
+  createdAt: string;
   user: PublicUser;
 };
 
@@ -76,6 +95,15 @@ export type Conversation = {
 
 export type HistoryEvent = { type: string; userId: string; note: string; at: string };
 
+export type Dispute = {
+  openedBy: string;
+  reason: string;
+  openedAt: string;
+  resolution: "refund" | "release" | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+};
+
 export type Collab = {
   id: string;
   title: string;
@@ -84,7 +112,7 @@ export type Collab = {
   depositCents: number;
   scheduledAt: string;
   location: string;
-  status: "proposed" | "accepted" | "funded" | "completed" | "cancelled";
+  status: "proposed" | "accepted" | "funded" | "completed" | "cancelled" | "disputed";
   role: "payer" | "payee";
   payer: { id: string; name: string; email: string };
   payee: { id: string; name: string; email: string };
@@ -97,6 +125,7 @@ export type Collab = {
     refundedAt: string | null;
     feeCents: number;
   };
+  dispute: Dispute | null;
   createdAt: string;
   history: HistoryEvent[];
 };
@@ -187,7 +216,22 @@ export const api = {
     request<{ user: User }>("/api/users/me", { method: "PATCH", token, body }),
   searchUsers: (token: string, q: string) =>
     request<{ users: PublicUser[] }>(`/api/users/search?q=${encodeURIComponent(q)}`, { token }),
-  feed: (token: string) => request<{ posts: Post[] }>("/api/feed", { token }),
+  feed: (token: string, scope: "all" | "following" = "all") =>
+    request<{ posts: Post[] }>(`/api/feed?scope=${scope}`, { token }),
+  react: (token: string, postId: string, kind: ReactionKind) =>
+    request<ReactionSummary>(`/api/posts/${postId}/react`, { method: "POST", token, body: { kind } }),
+  comments: (token: string, postId: string) =>
+    request<{ comments: Comment[] }>(`/api/posts/${postId}/comments`, { token }),
+  addComment: (token: string, postId: string, body: string) =>
+    request<{ comment: Comment }>(`/api/posts/${postId}/comments`, { method: "POST", token, body: { body } }),
+  registerPushToken: (token: string, pushToken: string) =>
+    request<{ ok: boolean }>("/api/users/me/push-token", { method: "POST", token, body: { token: pushToken } }),
+  openDispute: (token: string, id: string, reason: string) =>
+    request<{ collab: Collab }>(`/api/collabs/${id}/dispute`, { method: "POST", token, body: { reason } }),
+  withdrawDispute: (token: string, id: string) =>
+    request<{ collab: Collab }>(`/api/collabs/${id}/dispute/withdraw`, { method: "POST", token }),
+  resolveDispute: (token: string, id: string, outcome: "refund" | "release") =>
+    request<{ collab: Collab }>(`/api/collabs/${id}/dispute/resolve`, { method: "POST", token, body: { outcome } }),
   createPost: (token: string, body: { imageBase64: string; caption?: string }) =>
     request<{ post: Post }>("/api/posts", { method: "POST", token, body }),
   deletePost: (token: string, id: string) =>
