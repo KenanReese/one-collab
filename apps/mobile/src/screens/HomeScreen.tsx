@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { api, money, session, type Collab, type User, ApiError } from "../api";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, Card, ErrorBanner, StatusChip } from "../components";
 import { colors } from "../theme";
 
@@ -26,6 +27,7 @@ export function HomeScreen({
   const [collabs, setCollabs] = useState<Collab[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const insets = useSafeAreaInsets();
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -77,7 +79,7 @@ export function HomeScreen({
         data={collabs}
         keyExtractor={(c) => c.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
-        contentContainerStyle={{ paddingBottom: 100 }}
+        contentContainerStyle={{ paddingBottom: 160 + insets.bottom }}
         ListEmptyComponent={
           !refreshing ? (
             <Card style={{ alignItems: "center", paddingVertical: 40 }}>
@@ -109,7 +111,7 @@ export function HomeScreen({
         )}
       />
 
-      <View style={styles.fab}>
+      <View style={[styles.fab, { bottom: 86 + insets.bottom }]}>
         <Button title="+ New collab" onPress={onNewCollab} />
       </View>
     </View>
@@ -131,5 +133,5 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.text, flex: 1, fontSize: 17, fontWeight: "700", marginRight: 8 },
   cardSub: { color: colors.muted, fontSize: 13, marginTop: 4 },
   cardAmount: { color: colors.accent, fontSize: 16, fontWeight: "800", marginTop: 8 },
-  fab: { bottom: 92, left: 20, position: "absolute", right: 20 },
+  fab: { left: 20, position: "absolute", right: 20 },
 });

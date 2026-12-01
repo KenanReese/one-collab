@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { StripeProvider } from "@stripe/stripe-react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, session, type Collab, type OCEvent, type PaymentsConfig, type PublicUser, type User } from "./src/api";
 import { registerForPush } from "./src/notifications";
 import { CreateEventScreen, TicketScanScreen } from "./src/screens/EventScreens";
@@ -36,6 +37,15 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
 ];
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Root />
+    </SafeAreaProvider>
+  );
+}
+
+function Root() {
+  const insets = useSafeAreaInsets();
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<User | null>(null);
   const [booted, setBooted] = useState(false);
@@ -176,7 +186,7 @@ export default function App() {
       <StatusBar style="light" />
       {content}
       {!top && (
-        <View style={styles.tabBar}>
+        <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 14) + 6 }]}>
           {TABS.map((t) => (
             <Pressable key={t.key} style={styles.tabBtn} onPress={() => setTab(t.key)}>
               <Text style={[styles.tabIcon, tab === t.key && { color: colors.accent }]}>{t.icon}</Text>
@@ -207,7 +217,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     flexDirection: "row",
     left: 0,
-    paddingBottom: 24,
     paddingTop: 10,
     position: "absolute",
     right: 0,

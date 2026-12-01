@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { absUrl, api, type BuyTicketResult, type Comment, type OCEvent, type Post, type PublicUser, type ReactionKind } from "../api";
 import { useStripe } from "@stripe/stripe-react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Button, Card, ErrorBanner } from "../components";
 import { TicketQrModal } from "./EventScreens";
 import { colors } from "../theme";
@@ -146,7 +147,7 @@ export function FeedScreen({
         data={posts}
         keyExtractor={(p) => p.id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
-        contentContainerStyle={{ paddingBottom: 90 }}
+        contentContainerStyle={{ paddingBottom: 130 }}
         ListHeaderComponent={
           events.length > 0 ? (
             <View style={{ marginBottom: 18 }}>
@@ -299,6 +300,7 @@ function CommentsSheet({
   const [draft, setDraft] = useState("");
   const [added, setAdded] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     api
@@ -328,7 +330,7 @@ function CommentsSheet({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <Pressable style={{ flex: 1 }} onPress={() => onClose(added)} />
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: 18 + insets.bottom }]}>
           <View style={styles.sheetHeader}>
             <Text style={styles.sheetTitle}>Comments</Text>
             <Text style={styles.sheetClose} onPress={() => onClose(added)}>
@@ -438,7 +440,6 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 18,
-    paddingBottom: 34,
   },
   sheetHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginBottom: 8 },
   sheetTitle: { color: colors.text, fontSize: 17, fontWeight: "800" },

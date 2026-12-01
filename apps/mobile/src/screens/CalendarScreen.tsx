@@ -175,7 +175,7 @@ function EventCard({
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 100, paddingTop: 60 },
+  container: { padding: 16, paddingBottom: 140, paddingTop: 60 },
   title: { color: colors.text, fontSize: 24, fontWeight: "900", marginBottom: 12 },
   monthRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginBottom: 10 },
   monthLabel: { color: colors.text, fontSize: 16, fontWeight: "700" },

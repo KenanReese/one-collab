@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { api, type Conversation, type Message, type PublicUser } from "../api";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Card, ErrorBanner } from "../components";
 import { colors } from "../theme";
 
@@ -95,7 +96,7 @@ export function MessagesScreen({
         <FlatList
           data={conversations}
           keyExtractor={(c) => c.user.id}
-          contentContainerStyle={{ paddingBottom: 90 }}
+          contentContainerStyle={{ paddingBottom: 130 }}
           ListEmptyComponent={
             <Card style={{ alignItems: "center", paddingVertical: 40 }}>
               <Text style={{ color: colors.muted, textAlign: "center" }}>
@@ -140,6 +141,7 @@ export function ChatScreen({
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<FlatList<Message>>(null);
+  const insets = useSafeAreaInsets();
 
   const refresh = useCallback(async () => {
     try {
@@ -195,7 +197,7 @@ export function ChatScreen({
           </View>
         )}
       />
-      <View style={styles.inputRow}>
+      <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
         <TextInput
           style={styles.input}
           placeholder={`Message ${user.name.split(" ")[0]}…`}
@@ -247,7 +249,7 @@ const styles = StyleSheet.create({
   },
   mine: { alignSelf: "flex-end", backgroundColor: colors.accent },
   theirs: { alignSelf: "flex-start", backgroundColor: colors.card },
-  inputRow: { alignItems: "flex-end", flexDirection: "row", gap: 8, paddingBottom: 90, paddingTop: 8 },
+  inputRow: { alignItems: "flex-end", flexDirection: "row", gap: 8, paddingTop: 8 },
   input: {
     backgroundColor: colors.card,
     borderColor: colors.border,

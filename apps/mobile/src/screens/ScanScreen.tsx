@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, type Collab } from "../api";
 import { Button, ErrorBanner } from "../components";
 import { colors } from "../theme";
@@ -20,6 +21,7 @@ export function ScanScreen({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<Collab | null>(null);
   const scanning = useRef(true);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     if (permission && !permission.granted && permission.canAskAgain) {
@@ -95,7 +97,7 @@ export function ScanScreen({
         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
         onBarcodeScanned={({ data }) => handleScan(data)}
       />
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { paddingBottom: 24 + insets.bottom }]}>
         <Text style={styles.scanHint}>Point at {other.name}'s QR code</Text>
         <View style={styles.frame} />
         <View style={{ width: "100%" }}>
@@ -114,7 +116,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "space-between",
     padding: 24,
-    paddingBottom: 48,
     paddingTop: 80,
     width: "100%",
   },

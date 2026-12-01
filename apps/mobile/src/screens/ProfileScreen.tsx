@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { absUrl, api, money, session, type Profile, type PublicUser, type User } from "../api";
 import { Avatar, Button, Card, ErrorBanner, Input } from "../components";
 import { colors } from "../theme";
@@ -94,6 +95,7 @@ export function ProfileScreen({
   const [bio, setBio] = useState(me.bio ?? "");
   const [busy, setBusy] = useState(false);
   const [newPost, setNewPost] = useState<{ imageBase64: string; caption: string } | null>(null);
+  const insets = useSafeAreaInsets();
 
   const refresh = useCallback(async () => {
     try {
@@ -241,7 +243,7 @@ export function ProfileScreen({
 
       <Modal visible={!!newPost} transparent animationType="slide" onRequestClose={() => setNewPost(null)}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, { paddingBottom: 24 + insets.bottom }]}>
             <Text style={styles.modalTitle}>New post</Text>
             {newPost && <Image source={{ uri: newPost.imageBase64 }} style={styles.preview} />}
             <TextInput
@@ -352,7 +354,7 @@ export function UserProfileScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 110, paddingTop: 60 },
+  container: { padding: 16, paddingBottom: 150, paddingTop: 60 },
   back: { color: colors.accent, fontSize: 16, marginBottom: 12 },
   headerRow: { alignItems: "center", flexDirection: "row", gap: 20 },
   changePhoto: { color: colors.accent, fontSize: 12, marginTop: 4, textAlign: "center" },
@@ -382,7 +384,6 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
-    paddingBottom: 40,
   },
   modalTitle: { color: colors.text, fontSize: 18, fontWeight: "800", marginBottom: 14 },
   preview: { aspectRatio: 1, borderRadius: 12, marginBottom: 12, width: "100%" },

@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import QRCode from "react-native-qrcode-svg";
 import { Image } from "react-native";
@@ -218,6 +219,7 @@ export function TicketScanScreen({
   const [lastIn, setLastIn] = useState<PublicUser | null>(null);
   const [count, setCount] = useState(0);
   const scanning = useRef(true);
+  const insets = useSafeAreaInsets();
 
   async function handleScan(data: string) {
     if (!scanning.current) return;
@@ -266,7 +268,7 @@ export function TicketScanScreen({
         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
         onBarcodeScanned={({ data }) => handleScan(data)}
       />
-      <View style={styles.scanOverlay}>
+      <View style={[styles.scanOverlay, { paddingBottom: 24 + insets.bottom }]}>
         <Text style={styles.scanHint}>
           Door scan · {event.title} · {count} in
         </Text>
@@ -325,7 +327,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "space-between",
     padding: 24,
-    paddingBottom: 48,
     paddingTop: 70,
     width: "100%",
   },
