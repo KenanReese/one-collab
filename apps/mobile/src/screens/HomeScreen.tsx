@@ -52,11 +52,6 @@ export function HomeScreen({
     refresh();
   }, [refresh]);
 
-  async function logout() {
-    await session.clear();
-    onSignedOut();
-  }
-
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -68,9 +63,6 @@ export function HomeScreen({
             </Text>
           )}
         </View>
-        <Text style={styles.logout} onPress={logout}>
-          Log out
-        </Text>
       </View>
 
       <ErrorBanner message={error} />

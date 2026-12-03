@@ -28,12 +28,10 @@ const REACTIONS: { kind: ReactionKind; emoji: string }[] = [
 export function FeedScreen({
   token,
   onOpenProfile,
-  onHostEvent,
   onScanTickets,
 }: {
   token: string;
   onOpenProfile: (user: PublicUser) => void;
-  onHostEvent: () => void;
   onScanTickets: (event: OCEvent) => void;
 }) {
   const [scope, setScope] = useState<"all" | "following">("all");
@@ -125,9 +123,6 @@ export function FeedScreen({
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <Text style={styles.title}>One Collab</Text>
-        <Pressable onPress={onHostEvent}>
-          <Text style={styles.hostLink}>+ Host event</Text>
-        </Pressable>
       </View>
       <View style={styles.scopeRow}>
         {(["all", "following"] as const).map((s) => (

@@ -3,10 +3,11 @@ import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { StripeProvider } from "@stripe/stripe-react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import { api, session, type Collab, type OCEvent, type PaymentsConfig, type PublicUser, type User } from "./src/api";
 import { registerForPush } from "./src/notifications";
-import { CreateEventScreen, TicketScanScreen } from "./src/screens/EventScreens";
 import { colors } from "./src/theme";
+import { Avatar } from "./src/components";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { NewCollabScreen } from "./src/screens/NewCollabScreen";
@@ -16,8 +17,10 @@ import { FeedScreen } from "./src/screens/FeedScreen";
 import { CalendarScreen } from "./src/screens/CalendarScreen";
 import { MessagesScreen, ChatScreen } from "./src/screens/MessagesScreen";
 import { ProfileScreen, UserProfileScreen } from "./src/screens/ProfileScreen";
+import { CreateEventScreen, TicketScanScreen } from "./src/screens/EventScreens";
+import { CreateScreen } from "./src/screens/CreateScreen";
 
-type Tab = "feed" | "calendar" | "collabs" | "messages" | "profile";
+type Tab = "feed" | "calendar" | "collabs" | "messages";
 
 type Overlay =
   | { name: "detail"; collabId: string }
@@ -25,15 +28,18 @@ type Overlay =
   | { name: "new"; prefillEmail?: string }
   | { name: "chat"; user: PublicUser }
   | { name: "user"; userId: string }
+  | { name: "profile" }
+  | { name: "create" }
   | { name: "createEvent" }
   | { name: "ticketScan"; event: OCEvent };
 
-const TABS: { key: Tab; label: string; icon: string }[] = [
-  { key: "feed", label: "Feed", icon: "▦" },
-  { key: "calendar", label: "Schedule", icon: "▣" },
-  { key: "collabs", label: "Collabs", icon: "⇄" },
-  { key: "messages", label: "Chat", icon: "✉" },
-  { key: "profile", label: "Profile", icon: "◉" },
+type IconName = keyof typeof Ionicons.glyphMap;
+
+const TABS: { key: Tab; label: string; icon: IconName; iconActive: IconName }[] = [
+  { key: "feed", label: "Feed", icon: "home-outline", iconActive: "home" },
+  { key: "calendar", label: "Schedule", icon: "calendar-outline", iconActive: "calendar" },
+  { key: "collabs", label: "Collabs", icon: "briefcase-outline", iconActive: "briefcase" },
+  { key: "messages", label: "Chat", icon: "chatbubble-outline", iconActive: "chatbubble" },
 ];
 
 export default function App() {
@@ -55,6 +61,7 @@ function Root() {
 
   const push = useCallback((o: Overlay) => setStack((s) => [...s, o]), []);
   const pop = useCallback(() => setStack((s) => s.slice(0, -1)), []);
+  const atRoot = stack.length === 0;
 
   useEffect(() => {
     (async () => {
@@ -76,6 +83,13 @@ function Root() {
       setBooted(true);
     })();
   }, []);
+
+  // Keep the header avatar fresh (e.g. after editing the profile) whenever we return to a tab.
+  useEffect(() => {
+    if (token && atRoot) {
+      api.me(token).then(({ user }) => setMe(user)).catch(() => {});
+    }
+  }, [token, atRoot]);
 
   const signedOut = useCallback(() => {
     setToken(null);
@@ -125,12 +139,7 @@ function Root() {
         />
       )}
       {top.name === "scan" && (
-        <ScanScreen
-          token={token}
-          collab={top.collab}
-          onDone={() => pop()}
-          onBack={pop}
-        />
+        <ScanScreen token={token} collab={top.collab} onDone={() => pop()} onBack={pop} />
       )}
       {top.name === "new" && (
         <NewCollabScreen
@@ -141,8 +150,6 @@ function Root() {
         />
       )}
       {top.name === "chat" && <ChatScreen token={token} user={top.user} onBack={pop} />}
-      {top.name === "createEvent" && <CreateEventScreen token={token} onCreated={pop} onBack={pop} />}
-      {top.name === "ticketScan" && <TicketScanScreen token={token} event={top.event} onBack={pop} />}
       {top.name === "user" && (
         <UserProfileScreen
           token={token}
@@ -152,14 +159,28 @@ function Root() {
           onBook={(email) => push({ name: "new", prefillEmail: email })}
         />
       )}
+      {top.name === "profile" && (
+        <ProfileScreen token={token} me={me} onSignedOut={signedOut} onBack={pop} />
+      )}
+      {top.name === "create" && (
+        <CreateScreen
+          token={token}
+          onBack={pop}
+          onPosted={pop}
+          onHostEvent={() => setStack((s) => [...s.slice(0, -1), { name: "createEvent" }])}
+        />
+      )}
+      {top.name === "createEvent" && <CreateEventScreen token={token} onCreated={pop} onBack={pop} />}
+      {top.name === "ticketScan" && <TicketScanScreen token={token} event={top.event} onBack={pop} />}
     </>
   ) : (
     <>
       {tab === "feed" && (
         <FeedScreen
           token={token}
-          onOpenProfile={(user) => push({ name: "user", userId: user.id })}
-          onHostEvent={() => push({ name: "createEvent" })}
+          onOpenProfile={(user) =>
+            user.id === me.id ? push({ name: "profile" }) : push({ name: "user", userId: user.id })
+          }
           onScanTickets={(event) => push({ name: "ticketScan", event })}
         />
       )}
@@ -177,7 +198,6 @@ function Root() {
       {tab === "messages" && (
         <MessagesScreen token={token} onOpenChat={(user) => push({ name: "chat", user })} />
       )}
-      {tab === "profile" && <ProfileScreen token={token} me={me} onSignedOut={signedOut} />}
     </>
   );
 
@@ -185,13 +205,30 @@ function Root() {
     <View style={{ backgroundColor: colors.bg, flex: 1 }}>
       <StatusBar style="light" />
       {content}
+
+      {/* Header avatar → my profile */}
+      {!top && (
+        <Pressable
+          style={[styles.avatarBtn, { top: Math.max(insets.top, 24) + 16 }]}
+          onPress={() => push({ name: "profile" })}
+        >
+          <Avatar user={me} size={38} />
+        </Pressable>
+      )}
+
+      {/* Tab bar with center create button */}
       {!top && (
         <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 14) + 6 }]}>
-          {TABS.map((t) => (
-            <Pressable key={t.key} style={styles.tabBtn} onPress={() => setTab(t.key)}>
-              <Text style={[styles.tabIcon, tab === t.key && { color: colors.accent }]}>{t.icon}</Text>
-              <Text style={[styles.tabLabel, tab === t.key && { color: colors.accent }]}>{t.label}</Text>
+          {TABS.slice(0, 2).map((t) => (
+            <TabButton key={t.key} t={t} active={tab === t.key} onPress={() => setTab(t.key)} />
+          ))}
+          <View style={styles.tabBtn}>
+            <Pressable style={styles.plusBtn} onPress={() => push({ name: "create" })}>
+              <Ionicons name="add" size={30} color="#09090b" />
             </Pressable>
+          </View>
+          {TABS.slice(2).map((t) => (
+            <TabButton key={t.key} t={t} active={tab === t.key} onPress={() => setTab(t.key)} />
           ))}
         </View>
       )}
@@ -208,9 +245,35 @@ function Root() {
   return app;
 }
 
+function TabButton({
+  t,
+  active,
+  onPress,
+}: {
+  t: (typeof TABS)[number];
+  active: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable style={styles.tabBtn} onPress={onPress}>
+      <Ionicons name={active ? t.iconActive : t.icon} size={23} color={active ? colors.accent : colors.muted} />
+      <Text style={[styles.tabLabel, active && { color: colors.accent }]}>{t.label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   center: { alignItems: "center", backgroundColor: colors.bg, flex: 1, justifyContent: "center" },
+  avatarBtn: {
+    borderColor: colors.accent,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    padding: 1.5,
+    position: "absolute",
+    right: 16,
+  },
   tabBar: {
+    alignItems: "flex-end",
     backgroundColor: "rgba(9,9,11,0.97)",
     borderTopColor: colors.border,
     borderTopWidth: 1,
@@ -221,7 +284,20 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: 0,
   },
-  tabBtn: { alignItems: "center", flex: 1 },
-  tabIcon: { color: colors.muted, fontSize: 20 },
-  tabLabel: { color: colors.muted, fontSize: 10, marginTop: 2 },
+  tabBtn: { alignItems: "center", flex: 1, justifyContent: "flex-end" },
+  tabLabel: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  plusBtn: {
+    alignItems: "center",
+    backgroundColor: colors.accent,
+    borderRadius: 27,
+    elevation: 6,
+    height: 54,
+    justifyContent: "center",
+    marginTop: -26,
+    shadowColor: colors.accent,
+    shadowOffset: { height: 3, width: 0 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    width: 54,
+  },
 });

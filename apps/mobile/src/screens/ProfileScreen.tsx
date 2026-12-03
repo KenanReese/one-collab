@@ -83,10 +83,12 @@ export function ProfileScreen({
   token,
   me,
   onSignedOut,
+  onBack,
 }: {
   token: string;
   me: User;
   onSignedOut: () => void;
+  onBack?: () => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [wallet, setWallet] = useState(me.balanceCents);
@@ -184,6 +186,11 @@ export function ProfileScreen({
 
   return (
     <ScrollView style={{ backgroundColor: colors.bg, flex: 1 }} contentContainerStyle={styles.container}>
+      {onBack && (
+        <Text style={styles.backLink} onPress={onBack}>
+          ‹ Back
+        </Text>
+      )}
       <View style={styles.headerRow}>
         <Pressable onPress={changeAvatar}>
           <Avatar user={profile.user} size={84} />
@@ -356,6 +363,7 @@ export function UserProfileScreen({
 const styles = StyleSheet.create({
   container: { padding: 16, paddingBottom: 150, paddingTop: 60 },
   back: { color: colors.accent, fontSize: 16, marginBottom: 12 },
+  backLink: { color: colors.accent, fontSize: 16, marginBottom: 12 },
   headerRow: { alignItems: "center", flexDirection: "row", gap: 20 },
   changePhoto: { color: colors.accent, fontSize: 12, marginTop: 4, textAlign: "center" },
   stats: { flex: 1, flexDirection: "row", justifyContent: "space-around" },
