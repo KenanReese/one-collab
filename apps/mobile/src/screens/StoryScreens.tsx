@@ -3,7 +3,10 @@ import {
   ActivityIndicator,
   Dimensions,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,7 +17,15 @@ import {
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { absUrl, api, type Story, type StoryGroup, type StorySticker, type PublicUser } from "../api";
+import {
+  absUrl,
+  api,
+  type Story,
+  type StoryGroup,
+  type StorySticker,
+  type StoryViewer as ViewerEntry,
+  type PublicUser,
+} from "../api";
 import { Avatar, Button, ErrorBanner } from "../components";
 import { colors } from "../theme";
 
@@ -143,6 +154,64 @@ export function StoriesRow({
   );
 }
 
+/** A placed emoji you can drag around the canvas; long-press to remove. */
+function DraggableSticker({
+  sticker,
+  containerW,
+  containerH,
+  onMove,
+  onRemove,
+}: {
+  sticker: StorySticker;
+  containerW: number;
+  containerH: number;
+  onMove: (x: number, y: number) => void;
+  onRemove: () => void;
+}) {
+  const moveRef = useRef(onMove);
+  moveRef.current = onMove;
+  const removeRef = useRef(onRemove);
+  removeRef.current = onRemove;
+  const grantAt = useRef(0);
+  const moved = useRef(false);
+
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        grantAt.current = Date.now();
+        moved.current = false;
+      },
+      onPanResponderMove: (e, g) => {
+        if (Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6) moved.current = true;
+        const { pageX, pageY } = e.nativeEvent;
+        moveRef.current(
+          Math.min(Math.max(pageX / containerW, 0.03), 0.97),
+          Math.min(Math.max(pageY / containerH, 0.03), 0.97)
+        );
+      },
+      onPanResponderRelease: () => {
+        // Long-press without dragging removes the sticker.
+        if (!moved.current && Date.now() - grantAt.current > 450) removeRef.current();
+      },
+    })
+  ).current;
+
+  return (
+    <View
+      {...pan.panHandlers}
+      style={{
+        left: `${sticker.x * 100}%`,
+        position: "absolute",
+        top: `${sticker.y * 100}%`,
+        transform: [{ translateX: -22 }, { translateY: -22 }],
+      }}
+    >
+      <Text style={{ fontSize: 42 }}>{sticker.emoji}</Text>
+    </View>
+  );
+}
+
 // ---------- composer ----------
 
 function StoryComposer({
@@ -203,18 +272,21 @@ function StoryComposer({
             <Image source={{ uri: media.previewUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
           )}
           {stickers.map((s, i) => (
-            <Pressable
+            <DraggableSticker
               key={i}
-              style={{ left: `${s.x * 100}%`, position: "absolute", top: `${s.y * 100}%` }}
-              onPress={() => setStickers((prev) => prev.filter((_, j) => j !== i))}
-            >
-              <Text style={{ fontSize: 40 }}>{s.emoji}</Text>
-            </Pressable>
+              sticker={s}
+              containerW={SCREEN_W}
+              containerH={SCREEN_H * 0.62}
+              onMove={(x, y) =>
+                setStickers((prev) => prev.map((st, j) => (j === i ? { ...st, x, y } : st)))
+              }
+              onRemove={() => setStickers((prev) => prev.filter((_, j) => j !== i))}
+            />
           ))}
           {selectedEmoji && (
             <View style={styles.placeHint}>
               <Text style={{ color: colors.text, fontSize: 12 }}>
-                Tap anywhere to place {selectedEmoji} · tap a sticker to remove it
+                Tap to place {selectedEmoji} · drag to move · hold to remove
               </Text>
             </View>
           )}
@@ -277,6 +349,11 @@ export function StoryViewer({
 }) {
   const [g, setG] = useState(startGroup);
   const [s, setS] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [viewersOpen, setViewersOpen] = useState(false);
+  const [viewers, setViewers] = useState<ViewerEntry[] | null>(null);
+  const [reply, setReply] = useState("");
+  const [sent, setSent] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const group = groups[g];
   const story: Story | undefined = group?.stories[s];
@@ -298,14 +375,46 @@ export function StoryViewer({
     }
   }
 
+  // Count the view (not for your own stories).
   useEffect(() => {
-    if (!story) return;
+    if (story && !story.mine) {
+      api.viewStory(token, story.id).catch(() => {});
+    }
+  }, [story, token]);
+
+  useEffect(() => {
+    if (!story || paused || viewersOpen) return;
     timer.current && clearTimeout(timer.current);
     timer.current = setTimeout(advance, story.mediaType === "video" ? VIDEO_DURATION_MS : IMAGE_DURATION_MS);
     return () => {
       timer.current && clearTimeout(timer.current);
     };
-  }, [story, advance]);
+  }, [story, advance, paused, viewersOpen]);
+
+  async function openViewers() {
+    if (!story) return;
+    setViewersOpen(true);
+    setViewers(null);
+    try {
+      const { viewers } = await api.storyViewers(token, story.id);
+      setViewers(viewers);
+    } catch {
+      setViewers([]);
+    }
+  }
+
+  async function sendReply() {
+    const body = reply.trim();
+    if (!body || !story) return;
+    setReply("");
+    try {
+      await api.replyToStory(token, story.id, body);
+      setSent(true);
+      setTimeout(() => setSent(false), 1500);
+    } catch {
+      setReply(body);
+    }
+  }
 
   const mediaUrl = story ? absUrl(story.mediaUrl) : null;
   const player = useVideoPlayer(story?.mediaType === "video" ? mediaUrl : null, (p) => {
@@ -377,7 +486,7 @@ export function StoryViewer({
           </Pressable>
         </View>
 
-        {/* music + caption */}
+        {/* music + caption + actions */}
         <View style={styles.viewerFooter}>
           {story.music && (
             <View style={styles.musicPill}>
@@ -385,11 +494,67 @@ export function StoryViewer({
             </View>
           )}
           {!!story.caption && <Text style={styles.viewerCaption}>{story.caption}</Text>}
+
+          {story.mine ? (
+            <Pressable style={styles.viewsPill} onPress={openViewers}>
+              <Text style={{ color: colors.text, fontSize: 13, fontWeight: "700" }}>
+                👁 {story.viewCount} {story.viewCount === 1 ? "view" : "views"}
+              </Text>
+            </Pressable>
+          ) : (
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : undefined}
+              style={{ width: "100%" }}
+            >
+              <View style={styles.replyRow}>
+                <TextInput
+                  style={styles.replyInput}
+                  placeholder={sent ? "Sent 💬" : `Reply to ${group.user.name.split(" ")[0]}…`}
+                  placeholderTextColor={sent ? colors.accent : "rgba(255,255,255,0.6)"}
+                  value={reply}
+                  onChangeText={setReply}
+                  onFocus={() => setPaused(true)}
+                  onBlur={() => setPaused(false)}
+                />
+                <Pressable style={styles.replySend} onPress={sendReply}>
+                  <Text style={{ color: "#09090b", fontWeight: "800" }}>Send</Text>
+                </Pressable>
+              </View>
+            </KeyboardAvoidingView>
+          )}
         </View>
 
         {/* tap zones */}
         <Pressable style={[styles.tapZone, { left: 0 }]} onPress={back} />
         <Pressable style={[styles.tapZone, { right: 0 }]} onPress={advance} />
+
+        {/* viewers sheet (owner only) */}
+        <Modal visible={viewersOpen} transparent animationType="slide" onRequestClose={() => setViewersOpen(false)}>
+          <Pressable style={{ flex: 1 }} onPress={() => setViewersOpen(false)} />
+          <View style={styles.viewersSheet}>
+            <Text style={{ color: colors.text, fontSize: 16, fontWeight: "800", marginBottom: 12 }}>
+              Viewers
+            </Text>
+            {viewers === null && <ActivityIndicator color={colors.accent} />}
+            {viewers?.length === 0 && (
+              <Text style={{ color: colors.muted, paddingVertical: 14 }}>No views yet.</Text>
+            )}
+            <ScrollView style={{ maxHeight: 280 }}>
+              {viewers?.map((v) => (
+                <View key={v.user.id} style={styles.viewerRow}>
+                  <Avatar user={v.user} size={36} />
+                  <Text style={{ color: colors.text, flex: 1, fontSize: 14, fontWeight: "700", marginLeft: 10 }}>
+                    {v.user.name}
+                  </Text>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>
+                    {new Date(v.viewedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+            <Button title="Close" onPress={() => setViewersOpen(false)} variant="secondary" />
+          </View>
+        </Modal>
       </View>
     </Modal>
   );
@@ -506,6 +671,48 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     paddingHorizontal: 12,
     paddingVertical: 8,
+  },
+  viewsPill: {
+    backgroundColor: "rgba(0,0,0,0.65)",
+    borderColor: "rgba(255,255,255,0.25)",
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  replyRow: { flexDirection: "row", gap: 8, width: "100%" },
+  replyInput: {
+    backgroundColor: "rgba(0,0,0,0.6)",
+    borderColor: "rgba(255,255,255,0.35)",
+    borderRadius: 999,
+    borderWidth: 1,
+    color: "#fff",
+    flex: 1,
+    fontSize: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  replySend: {
+    alignItems: "center",
+    backgroundColor: colors.accent,
+    borderRadius: 999,
+    justifyContent: "center",
+    paddingHorizontal: 18,
+  },
+  viewersSheet: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    gap: 6,
+    padding: 20,
+    paddingBottom: 34,
+  },
+  viewerRow: {
+    alignItems: "center",
+    borderBottomColor: colors.border,
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    paddingVertical: 10,
   },
   tapZone: { bottom: 120, position: "absolute", top: 110, width: "35%" },
 });

@@ -315,7 +315,7 @@ export async function deleteComment(userId, commentId) {
 
 // ---------- stories (24-hour) ----------
 
-function storyRow(row, viewerId) {
+function storyRow(row, viewerId, viewCount = 0) {
   return {
     id: row.id,
     mediaUrl: row.media_url,
@@ -324,8 +324,20 @@ function storyRow(row, viewerId) {
     stickers: row.stickers ?? [],
     music: row.music,
     mine: row.user_id === viewerId,
+    viewCount,
     createdAt: row.created_at.toISOString(),
   };
+}
+
+async function viewCountsFor(storyIds) {
+  const map = new Map();
+  if (storyIds.length === 0) return map;
+  const { rows } = await query(
+    `SELECT story_id, count(*)::int AS n FROM story_views WHERE story_id = ANY($1) GROUP BY story_id`,
+    [storyIds]
+  );
+  for (const r of rows) map.set(r.story_id, r.n);
+  return map;
 }
 
 export async function createStory(userId, { mediaBase64, caption, stickers, music }) {
@@ -364,6 +376,7 @@ const STORY_SELECT = `
 /** Active stories grouped by user — the viewer's own group first, then most recent. */
 export async function storiesFeed(viewerId) {
   const { rows } = await query(`${STORY_SELECT} ORDER BY s.user_id, s.created_at ASC`);
+  const counts = await viewCountsFor(rows.map((r) => r.id));
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.user_id)) {
@@ -380,7 +393,7 @@ export async function storiesFeed(viewerId) {
         stories: [],
       });
     }
-    groups.get(row.user_id).stories.push(storyRow(row, viewerId));
+    groups.get(row.user_id).stories.push(storyRow(row, viewerId, counts.get(row.id) ?? 0));
   }
   const list = [...groups.values()].sort(
     (a, b) =>
@@ -394,7 +407,59 @@ export async function storiesFeed(viewerId) {
 export async function storiesForUser(userId, viewerId) {
   if (!UUID_RE.test(userId ?? "")) return [];
   const { rows } = await query(`${STORY_SELECT} AND s.user_id = $1 ORDER BY s.created_at ASC`, [userId]);
-  return rows.map((r) => storyRow(r, viewerId));
+  const counts = await viewCountsFor(rows.map((r) => r.id));
+  return rows.map((r) => storyRow(r, viewerId, counts.get(r.id) ?? 0));
+}
+
+/** Record that the viewer watched a story (idempotent; own views don't count). */
+export async function recordStoryView(storyId, viewerId) {
+  if (!UUID_RE.test(storyId ?? "")) throw httpError(404, "Story not found.");
+  const { rows } = await query(
+    `SELECT user_id FROM stories WHERE id = $1 AND created_at > now() - interval '24 hours'`,
+    [storyId]
+  );
+  if (!rows[0]) throw httpError(404, "Story not found.");
+  if (rows[0].user_id === viewerId) return;
+  await query(
+    `INSERT INTO story_views (story_id, viewer_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+    [storyId, viewerId]
+  );
+}
+
+/** Who watched — owner only. */
+export async function storyViewers(storyId, ownerId) {
+  if (!UUID_RE.test(storyId ?? "")) throw httpError(404, "Story not found.");
+  const { rows: story } = await query(`SELECT user_id FROM stories WHERE id = $1`, [storyId]);
+  if (!story[0]) throw httpError(404, "Story not found.");
+  if (story[0].user_id !== ownerId) throw httpError(403, "Only the story owner can see views.");
+  const { rows } = await query(
+    `SELECT v.created_at AS viewed_at, u.id, u.name, u.handle, u.email, u.bio, u.avatar_url, u.created_at
+     FROM story_views v JOIN users u ON u.id = v.viewer_id
+     WHERE v.story_id = $1 ORDER BY v.created_at DESC`,
+    [storyId]
+  );
+  return rows.map((r) => ({
+    user: publicUser({
+      id: r.id,
+      name: r.name,
+      handle: r.handle,
+      email: r.email,
+      bio: r.bio,
+      avatarUrl: r.avatar_url,
+      createdAt: r.created_at.toISOString(),
+    }),
+    viewedAt: r.viewed_at.toISOString(),
+  }));
+}
+
+export async function getStoryOwner(storyId) {
+  if (!UUID_RE.test(storyId ?? "")) throw httpError(404, "Story not found.");
+  const { rows } = await query(
+    `SELECT user_id FROM stories WHERE id = $1 AND created_at > now() - interval '24 hours'`,
+    [storyId]
+  );
+  if (!rows[0]) throw httpError(404, "Story not found.");
+  return rows[0].user_id;
 }
 
 export async function deleteStory(userId, storyId) {
@@ -407,17 +472,22 @@ export async function deleteStory(userId, storyId) {
 
 // ---------- messages ----------
 
-export async function sendMessage(senderId, recipientId, body) {
+export async function sendMessage(senderId, recipientId, body, storyId = null) {
   if (!UUID_RE.test(recipientId ?? "") || recipientId === senderId) {
     throw httpError(400, "Pick someone else to message.");
   }
   if (!body || !body.trim()) throw httpError(400, "Message can't be empty.");
   if (!(await getUser(recipientId))) throw httpError(404, "User not found.");
   const { rows } = await query(
-    `INSERT INTO messages (id, sender_id, recipient_id, body) VALUES ($1, $2, $3, $4) RETURNING *`,
-    [randomUUID(), senderId, recipientId, body.trim().slice(0, 2000)]
+    `INSERT INTO messages (id, sender_id, recipient_id, body, story_id) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [randomUUID(), senderId, recipientId, body.trim().slice(0, 2000), storyId]
   );
-  return messageRow(rows[0], senderId);
+  const { rows: full } = await query(
+    `SELECT m.*, s.media_url AS story_media_url, s.media_type AS story_media_type
+     FROM messages m LEFT JOIN stories s ON s.id = m.story_id WHERE m.id = $1`,
+    [rows[0].id]
+  );
+  return messageRow(full[0], senderId);
 }
 
 function messageRow(row, viewerId) {
@@ -427,15 +497,19 @@ function messageRow(row, viewerId) {
     recipientId: row.recipient_id,
     body: row.body,
     mine: row.sender_id === viewerId,
+    story: row.story_id && row.story_media_url
+      ? { id: row.story_id, mediaUrl: row.story_media_url, mediaType: row.story_media_type }
+      : null,
     createdAt: row.created_at.toISOString(),
   };
 }
 
 export async function thread(userId, otherId, { limit = 100 } = {}) {
   const { rows } = await query(
-    `SELECT * FROM messages
-     WHERE (sender_id = $1 AND recipient_id = $2) OR (sender_id = $2 AND recipient_id = $1)
-     ORDER BY created_at ASC LIMIT $3`,
+    `SELECT m.*, s.media_url AS story_media_url, s.media_type AS story_media_type
+     FROM messages m LEFT JOIN stories s ON s.id = m.story_id
+     WHERE (m.sender_id = $1 AND m.recipient_id = $2) OR (m.sender_id = $2 AND m.recipient_id = $1)
+     ORDER BY m.created_at ASC LIMIT $3`,
     [userId, otherId, limit]
   );
   return rows.map((r) => messageRow(r, userId));

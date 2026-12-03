@@ -85,6 +85,7 @@ export type Message = {
   recipientId: string;
   body: string;
   mine: boolean;
+  story?: { id: string; mediaUrl: string; mediaType: "image" | "video" } | null;
   createdAt: string;
 };
 
@@ -142,10 +143,13 @@ export type Story = {
   stickers: StorySticker[];
   music: string | null;
   mine: boolean;
+  viewCount: number;
   createdAt: string;
 };
 
 export type StoryGroup = { user: PublicUser; stories: Story[] };
+
+export type StoryViewer = { user: PublicUser; viewedAt: string };
 
 export type Dispute = {
   openedBy: string;
@@ -330,6 +334,12 @@ export const api = {
   ) => request<{ story: Story }>("/api/stories", { method: "POST", token, body }),
   deleteStory: (token: string, id: string) =>
     request<{ ok: boolean }>(`/api/stories/${id}`, { method: "DELETE", token }),
+  viewStory: (token: string, id: string) =>
+    request<{ ok: boolean }>(`/api/stories/${id}/view`, { method: "POST", token }),
+  storyViewers: (token: string, id: string) =>
+    request<{ viewers: StoryViewer[] }>(`/api/stories/${id}/views`, { token }),
+  replyToStory: (token: string, id: string, body: string) =>
+    request<{ message: Message }>(`/api/stories/${id}/reply`, { method: "POST", token, body: { body } }),
   follow: (token: string, userId: string) =>
     request<Profile>(`/api/profiles/${userId}/follow`, { method: "POST", token }),
   unfollow: (token: string, userId: string) =>

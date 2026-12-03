@@ -705,8 +705,45 @@ test("stories: post with stickers and music, grouped feed, owner delete", async 
   const forUser = await api(`/api/stories/user/${a.body.user.id}`, { token: b.body.token });
   assert.equal(forUser.body.stories.length, 1);
 
-  // Only the owner can delete.
+  // Views: Vic watches it (twice — only counts once); owner sees who.
   const storyId = created.body.story.id;
+  await api(`/api/stories/${storyId}/view`, { method: "POST", token: b.body.token });
+  await api(`/api/stories/${storyId}/view`, { method: "POST", token: b.body.token });
+
+  const feedWithViews = await api("/api/stories", { token: a.body.token });
+  assert.equal(feedWithViews.body.groups[0].stories[0].viewCount, 1);
+
+  const viewers = await api(`/api/stories/${storyId}/views`, { token: a.body.token });
+  assert.equal(viewers.body.viewers.length, 1);
+  assert.equal(viewers.body.viewers[0].user.name, "Viewer Vic");
+
+  // Only the owner can see the viewer list.
+  const peek = await api(`/api/stories/${storyId}/views`, { token: b.body.token });
+  assert.equal(peek.status, 403);
+
+  // Reply to story -> lands in DMs with story context.
+  const reply = await api(`/api/stories/${storyId}/reply`, {
+    method: "POST",
+    token: b.body.token,
+    body: { body: "This is fire 🔥" },
+  });
+  assert.equal(reply.status, 201);
+  assert.equal(reply.body.message.story.id, storyId);
+
+  const dm = await api(`/api/messages/${b.body.user.id}`, { token: a.body.token });
+  assert.equal(dm.body.messages.length, 1);
+  assert.equal(dm.body.messages[0].body, "This is fire 🔥");
+  assert.ok(dm.body.messages[0].story.mediaUrl);
+
+  // Replying to your own story is rejected.
+  const selfReply = await api(`/api/stories/${storyId}/reply`, {
+    method: "POST",
+    token: a.body.token,
+    body: { body: "hi me" },
+  });
+  assert.equal(selfReply.status, 400);
+
+  // Only the owner can delete.
   const stranger = await api(`/api/stories/${storyId}`, { method: "DELETE", token: b.body.token });
   assert.equal(stranger.status, 404);
   const deleted = await api(`/api/stories/${storyId}`, { method: "DELETE", token: a.body.token });

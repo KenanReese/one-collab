@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { api, type Conversation, type Message, type PublicUser } from "@/lib/api";
+import { absUrl, api, type Conversation, type Message, type PublicUser } from "@/lib/api";
 import { AppShell, ErrorNote, Spinner, UserAvatar, useAuth } from "@/components/app-shell";
 
 export default function MessagesPage() {
@@ -183,6 +183,19 @@ function MessagesInner() {
                         m.mine ? "ml-auto bg-emerald-400 font-medium text-zinc-950" : "bg-zinc-800 text-zinc-100"
                       }`}
                     >
+                      {m.story && (
+                        <span className="mb-1.5 flex items-center gap-2">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={absUrl(m.story.mediaUrl) ?? ""}
+                            alt="Story"
+                            className="h-11 w-8 rounded object-cover"
+                          />
+                          <span className={`text-xs ${m.mine ? "text-zinc-800" : "text-zinc-400"}`}>
+                            {m.mine ? "You replied to their story" : "Replied to your story"}
+                          </span>
+                        </span>
+                      )}
                       {m.body}
                     </div>
                   ))}

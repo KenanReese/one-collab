@@ -248,6 +248,38 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     })
   );
 
+  app.post(
+    "/api/stories/:id/view",
+    auth,
+    wrap(async (req, res) => {
+      await social.recordStoryView(req.params.id, req.user.id);
+      res.json({ ok: true });
+    })
+  );
+
+  app.get(
+    "/api/stories/:id/views",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ viewers: await social.storyViewers(req.params.id, req.user.id) });
+    })
+  );
+
+  app.post(
+    "/api/stories/:id/reply",
+    auth,
+    wrap(async (req, res) => {
+      const ownerId = await social.getStoryOwner(req.params.id);
+      if (ownerId === req.user.id) throw store.httpError(400, "That's your own story.");
+      const message = await social.sendMessage(req.user.id, ownerId, req.body?.body, req.params.id);
+      const owner = await store.getUser(ownerId);
+      sendPush(owner, `${req.user.name} replied to your story 💬`, message.body.slice(0, 120), {
+        chatUserId: req.user.id,
+      });
+      res.status(201).json({ message });
+    })
+  );
+
   app.get(
     "/api/profiles/:id",
     auth,

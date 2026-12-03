@@ -154,6 +154,13 @@ CREATE TABLE IF NOT EXISTS stories (
 CREATE INDEX IF NOT EXISTS stories_user_idx ON stories (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS stories_created_idx ON stories (created_at DESC);
 
+CREATE TABLE IF NOT EXISTS story_views (
+  story_id uuid NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+  viewer_id uuid NOT NULL REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (story_id, viewer_id)
+);
+
 CREATE TABLE IF NOT EXISTS follows (
   follower_id uuid NOT NULL REFERENCES users(id),
   followee_id uuid NOT NULL REFERENCES users(id),
@@ -173,6 +180,8 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS messages_sender_idx ON messages (sender_id, created_at);
 CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages (recipient_id, created_at);
+
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS story_id uuid REFERENCES stories(id) ON DELETE SET NULL;
 `;
 
 export async function initSchema() {

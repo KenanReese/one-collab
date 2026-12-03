@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -9,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { api, type Conversation, type Message, type PublicUser } from "../api";
+import { absUrl, api, type Conversation, type Message, type PublicUser } from "../api";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Card, ErrorBanner } from "../components";
 import { colors } from "../theme";
@@ -193,6 +194,17 @@ export function ChatScreen({
         contentContainerStyle={{ paddingVertical: 12 }}
         renderItem={({ item }) => (
           <View style={[styles.bubble, item.mine ? styles.mine : styles.theirs]}>
+            {item.story && (
+              <View style={styles.storyRef}>
+                <Image
+                  source={{ uri: absUrl(item.story.mediaUrl) ?? undefined }}
+                  style={styles.storyThumb}
+                />
+                <Text style={{ color: item.mine ? "rgba(9,9,11,0.7)" : colors.muted, fontSize: 11 }}>
+                  {item.mine ? "You replied to their story" : "Replied to your story"}
+                </Text>
+              </View>
+            )}
             <Text style={{ color: item.mine ? "#09090b" : colors.text, fontSize: 15 }}>{item.body}</Text>
           </View>
         )}
@@ -249,6 +261,8 @@ const styles = StyleSheet.create({
   },
   mine: { alignSelf: "flex-end", backgroundColor: colors.accent },
   theirs: { alignSelf: "flex-start", backgroundColor: colors.card },
+  storyRef: { alignItems: "center", flexDirection: "row", gap: 8, marginBottom: 6 },
+  storyThumb: { borderRadius: 6, height: 44, width: 32 },
   inputRow: { alignItems: "flex-end", flexDirection: "row", gap: 8, paddingTop: 8 },
   input: {
     backgroundColor: colors.card,
