@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Dimensions,
   Image,
   KeyboardAvoidingView,
@@ -34,19 +35,26 @@ const EMOJIS = ["🔥", "❤️", "🎉", "😂", "🎤", "🎧", "💯", "👀"
 
 export type CapturedMedia = { base64DataUrl: string; mediaType: "image" | "video"; previewUri: string };
 
-/** Open the camera to capture a photo or short video for a story. */
-export async function captureStoryMedia(): Promise<CapturedMedia | null> {
-  const perm = await ImagePicker.requestCameraPermissionsAsync();
-  if (!perm.granted) return null;
-  const result = await ImagePicker.launchCameraAsync({
-    mediaTypes: ["images", "videos"],
-    videoMaxDuration: 15,
-    quality: 0.6,
-    base64: true,
-  });
+/**
+ * Open the camera to capture a photo or short video for a story.
+ * Android's system camera can only do one mode at a time, so the
+ * kind must be chosen up front.
+ */
+export async function captureStoryMedia(kind: "image" | "video"): Promise<CapturedMedia | null> {
+  const cam = await ImagePicker.requestCameraPermissionsAsync();
+  if (!cam.granted) return null;
+  const result = await ImagePicker.launchCameraAsync(
+    kind === "video"
+      ? {
+          mediaTypes: ["videos"],
+          videoMaxDuration: 15,
+          videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
+        }
+      : { mediaTypes: ["images"], quality: 0.6, base64: true }
+  );
   if (result.canceled || !result.assets[0]) return null;
   const asset = result.assets[0];
-  if (asset.type === "video") {
+  if (kind === "video" || asset.type === "video") {
     const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
     const mime = asset.uri.toLowerCase().endsWith(".mov") ? "video/quicktime" : "video/mp4";
     return { base64DataUrl: `data:${mime};base64,${base64}`, mediaType: "video", previewUri: asset.uri };
@@ -89,8 +97,16 @@ export function StoriesRow({
 
   async function startCapture() {
     setError(null);
+    Alert.alert("New story", "What do you want to capture?", [
+      { text: "📷 Photo", onPress: () => capture("image") },
+      { text: "🎥 Video (15s)", onPress: () => capture("video") },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  }
+
+  async function capture(kind: "image" | "video") {
     try {
-      const media = await captureStoryMedia();
+      const media = await captureStoryMedia(kind);
       if (media) setCompose(media);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open the camera.");

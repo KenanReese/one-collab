@@ -16,7 +16,8 @@
     },
     "android": {
       "permissions": [
-        "CAMERA"
+        "CAMERA",
+        "RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#09090b",
@@ -34,6 +35,13 @@
         "expo-camera",
         {
           "cameraPermission": "One Collab uses the camera to scan your collaborator's check-in QR code."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "One Collab uses the camera to capture story photos and videos.",
+          "microphonePermission": "One Collab uses the microphone when recording story videos."
         }
       ],
       [
