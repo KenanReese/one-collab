@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FlatList,
   Image,
@@ -12,12 +12,30 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { absUrl, api, type BuyTicketResult, type Comment, type OCEvent, type Post, type PublicUser, type ReactionKind } from "../api";
+import { absUrl, api, type BuyTicketResult, type Comment, type OCEvent, type Post, type PublicUser, type ReactionKind, type User } from "../api";
 import { useStripe } from "@stripe/stripe-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Button, Card, ErrorBanner } from "../components";
 import { TicketQrModal } from "./EventScreens";
+import { StoriesRow } from "./StoryScreens";
 import { colors } from "../theme";
+
+type FeedItem = { key: string; type: "post"; post: Post } | { key: string; type: "event"; event: OCEvent };
+
+/** Weave events into the posts stream (one event every few posts). */
+function mergeFeed(posts: Post[], events: OCEvent[]): FeedItem[] {
+  const items: FeedItem[] = [];
+  const queue = [...events];
+  posts.forEach((post, i) => {
+    items.push({ key: `p-${post.id}`, type: "post", post });
+    if ((i + 1) % 3 === 0 && queue.length > 0) {
+      const ev = queue.shift()!;
+      items.push({ key: `e-${ev.id}`, type: "event", event: ev });
+    }
+  });
+  for (const ev of queue) items.push({ key: `e-${ev.id}`, type: "event", event: ev });
+  return items;
+}
 
 const REACTIONS: { kind: ReactionKind; emoji: string }[] = [
   { kind: "like", emoji: "👍" },
@@ -27,10 +45,12 @@ const REACTIONS: { kind: ReactionKind; emoji: string }[] = [
 
 export function FeedScreen({
   token,
+  me,
   onOpenProfile,
   onScanTickets,
 }: {
   token: string;
+  me: User;
   onOpenProfile: (user: PublicUser) => void;
   onScanTickets: (event: OCEvent) => void;
 }) {
@@ -119,6 +139,110 @@ export function FeedScreen({
     }
   }
 
+  const items = useMemo(() => mergeFeed(posts, events), [posts, events]);
+
+  function renderPost(item: Post) {
+    return (
+      <View style={styles.post}>
+        <View style={styles.postHeader}>
+          <Pressable style={styles.userRow} onPress={() => onOpenProfile(item.user)}>
+            <Avatar user={item.user} size={36} />
+            <View style={{ marginLeft: 10 }}>
+              <Text style={styles.name}>{item.user.name}</Text>
+              <Text style={styles.handle}>@{item.user.handle}</Text>
+            </View>
+          </Pressable>
+          {!item.isMine && (
+            <Pressable onPress={() => toggleFollow(item)}>
+              <Text style={[styles.follow, item.isFollowing && { color: colors.muted }]}>
+                {item.isFollowing ? "Following" : "Follow"}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+        <Image source={{ uri: absUrl(item.imageUrl) ?? undefined }} style={styles.image} />
+
+        <View style={styles.actionRow}>
+          {REACTIONS.map(({ kind, emoji }) => (
+            <Pressable
+              key={kind}
+              style={[styles.reactBtn, item.myReaction === kind && styles.reactBtnActive]}
+              onPress={() => reactTo(item, kind)}
+            >
+              <Text style={styles.reactEmoji}>{emoji}</Text>
+              {item.reactions[kind] > 0 && (
+                <Text style={[styles.reactCount, item.myReaction === kind && { color: colors.accent }]}>
+                  {item.reactions[kind]}
+                </Text>
+              )}
+            </Pressable>
+          ))}
+          <Pressable style={styles.reactBtn} onPress={() => setCommentsFor(item)}>
+            <Text style={styles.reactEmoji}>💬</Text>
+            {item.commentCount > 0 && <Text style={styles.reactCount}>{item.commentCount}</Text>}
+          </Pressable>
+        </View>
+
+        {!!item.caption && (
+          <Text style={styles.caption}>
+            <Text style={styles.name}>{item.user.handle} </Text>
+            {item.caption}
+          </Text>
+        )}
+        <Text style={styles.time}>{new Date(item.createdAt).toLocaleString()}</Text>
+      </View>
+    );
+  }
+
+  function renderEvent(ev: OCEvent) {
+    return (
+      <Card style={{ marginBottom: 24, overflow: "hidden", padding: 0 }}>
+        <View style={styles.eventTag}>
+          <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "900", letterSpacing: 1 }}>
+            🎟️ EVENT
+          </Text>
+        </View>
+        {ev.imageUrl && <Image source={{ uri: absUrl(ev.imageUrl) ?? undefined }} style={styles.eventImage} />}
+        <View style={{ padding: 14 }}>
+          <Text style={styles.eventTitle}>{ev.title}</Text>
+          <Pressable onPress={() => onOpenProfile(ev.host)}>
+            <Text style={styles.handle}>Hosted by {ev.host.name}</Text>
+          </Pressable>
+          <Text style={styles.eventMeta}>
+            {new Date(ev.startsAt).toLocaleString()}
+            {ev.location ? ` · ${ev.location}` : ""}
+          </Text>
+          <Text style={styles.eventPrice}>
+            ${(ev.priceCents / 100).toFixed(0)} presale in-app
+            {ev.gatePriceCents ? ` · $${(ev.gatePriceCents / 100).toFixed(0)} at the gate` : ""}
+          </Text>
+          <Text style={styles.eventMeta}>
+            {ev.sold} going{ev.capacity ? ` · ${Math.max(ev.capacity - ev.sold, 0)} spots left` : ""}
+          </Text>
+          <View style={{ marginTop: 10 }}>
+            {ev.isHost ? (
+              <Button title="Scan tickets at the door" onPress={() => onScanTickets(ev)} variant="secondary" />
+            ) : ev.myTicket && ev.myTicket.status !== "pending" ? (
+              <Button
+                title={ev.myTicket.status === "redeemed" ? "Scanned in ✓ · View ticket" : "View my ticket 🎟️"}
+                onPress={() => setTicketFor(ev)}
+                variant="secondary"
+              />
+            ) : ev.soldOut ? (
+              <Button title="Sold out" onPress={() => {}} disabled variant="secondary" />
+            ) : (
+              <Button
+                title={`Buy ticket · $${(ev.priceCents / 100).toFixed(2)}`}
+                onPress={() => buyTicket(ev)}
+                busy={buyingId === ev.id}
+              />
+            )}
+          </View>
+        </View>
+      </Card>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
@@ -137,63 +261,13 @@ export function FeedScreen({
           </Pressable>
         ))}
       </View>
+      <StoriesRow token={token} me={me} />
       <ErrorBanner message={error} />
       <FlatList
-        data={posts}
-        keyExtractor={(p) => p.id}
+        data={items}
+        keyExtractor={(i) => i.key}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
         contentContainerStyle={{ paddingBottom: 130 }}
-        ListHeaderComponent={
-          events.length > 0 ? (
-            <View style={{ marginBottom: 18 }}>
-              <Text style={styles.sectionTitle}>🎟️ Upcoming events</Text>
-              {events.map((ev) => (
-                <Card key={ev.id} style={{ marginBottom: 12, padding: 0, overflow: "hidden" }}>
-                  {ev.imageUrl && (
-                    <Image source={{ uri: absUrl(ev.imageUrl) ?? undefined }} style={styles.eventImage} />
-                  )}
-                  <View style={{ padding: 14 }}>
-                    <Text style={styles.eventTitle}>{ev.title}</Text>
-                    <Pressable onPress={() => onOpenProfile(ev.host)}>
-                      <Text style={styles.handle}>Hosted by {ev.host.name}</Text>
-                    </Pressable>
-                    <Text style={styles.eventMeta}>
-                      {new Date(ev.startsAt).toLocaleString()}
-                      {ev.location ? ` · ${ev.location}` : ""}
-                    </Text>
-                    <Text style={styles.eventPrice}>
-                      ${(ev.priceCents / 100).toFixed(0)} presale in-app
-                      {ev.gatePriceCents ? ` · $${(ev.gatePriceCents / 100).toFixed(0)} at the gate` : ""}
-                    </Text>
-                    <Text style={styles.eventMeta}>
-                      {ev.sold} going{ev.capacity ? ` · ${Math.max(ev.capacity - ev.sold, 0)} spots left` : ""}
-                    </Text>
-                    <View style={{ marginTop: 10 }}>
-                      {ev.isHost ? (
-                        <Button title="Scan tickets at the door" onPress={() => onScanTickets(ev)} variant="secondary" />
-                      ) : ev.myTicket && ev.myTicket.status !== "pending" ? (
-                        <Button
-                          title={ev.myTicket.status === "redeemed" ? "Scanned in ✓ · View ticket" : "View my ticket 🎟️"}
-                          onPress={() => setTicketFor(ev)}
-                          variant="secondary"
-                        />
-                      ) : ev.soldOut ? (
-                        <Button title="Sold out" onPress={() => {}} disabled variant="secondary" />
-                      ) : (
-                        <Button
-                          title={`Buy ticket · $${(ev.priceCents / 100).toFixed(2)}`}
-                          onPress={() => buyTicket(ev)}
-                          busy={buyingId === ev.id}
-                        />
-                      )}
-                    </View>
-                  </View>
-                </Card>
-              ))}
-              <Text style={styles.sectionTitle}>Latest posts</Text>
-            </View>
-          ) : undefined
-        }
         ListEmptyComponent={
           !refreshing ? (
             <Card style={{ alignItems: "center", paddingVertical: 40 }}>
@@ -205,58 +279,7 @@ export function FeedScreen({
             </Card>
           ) : undefined
         }
-        renderItem={({ item }) => (
-          <View style={styles.post}>
-            <View style={styles.postHeader}>
-              <Pressable style={styles.userRow} onPress={() => onOpenProfile(item.user)}>
-                <Avatar user={item.user} size={36} />
-                <View style={{ marginLeft: 10 }}>
-                  <Text style={styles.name}>{item.user.name}</Text>
-                  <Text style={styles.handle}>@{item.user.handle}</Text>
-                </View>
-              </Pressable>
-              {!item.isMine && (
-                <Pressable onPress={() => toggleFollow(item)}>
-                  <Text style={[styles.follow, item.isFollowing && { color: colors.muted }]}>
-                    {item.isFollowing ? "Following" : "Follow"}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-            <Image source={{ uri: absUrl(item.imageUrl) ?? undefined }} style={styles.image} />
-
-            <View style={styles.actionRow}>
-              {REACTIONS.map(({ kind, emoji }) => (
-                <Pressable
-                  key={kind}
-                  style={[styles.reactBtn, item.myReaction === kind && styles.reactBtnActive]}
-                  onPress={() => reactTo(item, kind)}
-                >
-                  <Text style={styles.reactEmoji}>{emoji}</Text>
-                  {item.reactions[kind] > 0 && (
-                    <Text
-                      style={[styles.reactCount, item.myReaction === kind && { color: colors.accent }]}
-                    >
-                      {item.reactions[kind]}
-                    </Text>
-                  )}
-                </Pressable>
-              ))}
-              <Pressable style={styles.reactBtn} onPress={() => setCommentsFor(item)}>
-                <Text style={styles.reactEmoji}>💬</Text>
-                {item.commentCount > 0 && <Text style={styles.reactCount}>{item.commentCount}</Text>}
-              </Pressable>
-            </View>
-
-            {!!item.caption && (
-              <Text style={styles.caption}>
-                <Text style={styles.name}>{item.user.handle} </Text>
-                {item.caption}
-              </Text>
-            )}
-            <Text style={styles.time}>{new Date(item.createdAt).toLocaleString()}</Text>
-          </View>
-        )}
+        renderItem={({ item }) => (item.type === "post" ? renderPost(item.post) : renderEvent(item.event))}
       />
 
       {ticketFor && <TicketQrModal event={ticketFor} onClose={() => setTicketFor(null)} />}
@@ -382,6 +405,13 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: 24, fontWeight: "900" },
   hostLink: { color: colors.accent, fontSize: 14, fontWeight: "800" },
   sectionTitle: { color: colors.text, fontSize: 16, fontWeight: "800", marginBottom: 10 },
+  eventTag: {
+    backgroundColor: "rgba(52,211,153,0.1)",
+    borderBottomColor: colors.border,
+    borderBottomWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
   eventImage: { aspectRatio: 4 / 5, backgroundColor: colors.bg, width: "100%" },
   eventTitle: { color: colors.text, fontSize: 17, fontWeight: "800" },
   eventMeta: { color: colors.muted, fontSize: 12, marginTop: 3 },

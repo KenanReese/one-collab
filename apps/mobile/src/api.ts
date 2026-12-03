@@ -132,6 +132,21 @@ export type BuyTicketResult = {
   event: OCEvent;
 };
 
+export type StorySticker = { emoji: string; x: number; y: number };
+
+export type Story = {
+  id: string;
+  mediaUrl: string;
+  mediaType: "image" | "video";
+  caption: string;
+  stickers: StorySticker[];
+  music: string | null;
+  mine: boolean;
+  createdAt: string;
+};
+
+export type StoryGroup = { user: PublicUser; stories: Story[] };
+
 export type Dispute = {
   openedBy: string;
   reason: string;
@@ -304,6 +319,17 @@ export const api = {
   deletePost: (token: string, id: string) =>
     request<{ ok: boolean }>(`/api/posts/${id}`, { method: "DELETE", token }),
   profile: (token: string, userId: string) => request<Profile>(`/api/profiles/${userId}`, { token }),
+
+  // ---- stories ----
+  stories: (token: string) => request<{ groups: StoryGroup[] }>("/api/stories", { token }),
+  storiesForUser: (token: string, userId: string) =>
+    request<{ stories: Story[] }>(`/api/stories/user/${userId}`, { token }),
+  createStory: (
+    token: string,
+    body: { mediaBase64: string; caption?: string; stickers?: StorySticker[]; music?: string }
+  ) => request<{ story: Story }>("/api/stories", { method: "POST", token, body }),
+  deleteStory: (token: string, id: string) =>
+    request<{ ok: boolean }>(`/api/stories/${id}`, { method: "DELETE", token }),
   follow: (token: string, userId: string) =>
     request<Profile>(`/api/profiles/${userId}/follow`, { method: "POST", token }),
   unfollow: (token: string, userId: string) =>

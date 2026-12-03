@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { absUrl, api, session, type User, ApiError } from "@/lib/api";
@@ -72,10 +72,96 @@ export function UserAvatar({
 
 const TABS = [
   { href: "/app", label: "Feed" },
+  { href: "/app/events", label: "Events" },
   { href: "/app/collabs", label: "Collabs" },
   { href: "/app/messages", label: "Messages" },
   { href: "/app/profile", label: "Profile" },
 ];
+
+function HeaderSearch({ token }: { token: string | null }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<import("@/lib/api").PublicUser[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      if (!token || !q.trim()) {
+        setResults([]);
+        return;
+      }
+      try {
+        const { users } = await api.searchUsers(token, q.trim());
+        setResults(users);
+      } catch {
+        // ignore
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, token]);
+
+  function close() {
+    setOpen(false);
+    setQ("");
+    setResults([]);
+  }
+
+  return (
+    <div className="relative">
+      {open ? (
+        <div className="flex items-center gap-2">
+          <input
+            ref={inputRef}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && close()}
+            placeholder="Search people…"
+            className="w-44 rounded-full border border-white/15 bg-zinc-900 px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none transition-all focus:w-64 focus:border-emerald-400/60 sm:w-56"
+          />
+          <button onClick={close} className="text-zinc-500 hover:text-white" aria-label="Close search">
+            ✕
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={() => setOpen(true)}
+          aria-label="Search"
+          className="grid h-9 w-9 place-items-center rounded-full border border-white/15 text-zinc-400 transition hover:border-white/30 hover:text-white"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </button>
+      )}
+      {open && results.length > 0 && (
+        <div className="absolute right-0 top-11 z-50 w-72 overflow-hidden rounded-xl border border-white/10 bg-zinc-900 shadow-2xl">
+          {results.map((u) => (
+            <button
+              key={u.id}
+              onClick={() => {
+                close();
+                router.push(`/app/u/${u.id}`);
+              }}
+              className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-white/5"
+            >
+              <UserAvatar user={u} size={34} />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-bold text-white">{u.name}</span>
+                <span className="block truncate text-xs text-zinc-500">@{u.handle}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function AppShell({ user, children }: { user: User | null; children: React.ReactNode }) {
   const pathname = usePathname();
@@ -123,6 +209,7 @@ export function AppShell({ user, children }: { user: User | null; children: Reac
             )}
           </nav>
           <div className="flex items-center gap-3">
+            <HeaderSearch token={session.token} />
             {user && (
               <Link href="/app/profile" title={user.name}>
                 <span className="block rounded-full border-2 border-emerald-400/70 p-0.5">

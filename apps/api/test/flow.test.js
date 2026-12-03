@@ -665,6 +665,56 @@ test("admin: stats, moderation, transactions, and dispute arbitration", async ()
   delete process.env.ADMIN_EMAILS;
 });
 
+test("stories: post with stickers and music, grouped feed, owner delete", async () => {
+  await reset();
+
+  const a = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Story Sam", email: "sam@x.com", password: "password-123" },
+  });
+  const b = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Viewer Vic", email: "vic@x.com", password: "password-123" },
+  });
+
+  const png =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const created = await api("/api/stories", {
+    method: "POST",
+    token: a.body.token,
+    body: {
+      mediaBase64: png,
+      caption: "Backstage 🔥",
+      stickers: [{ emoji: "🔥", x: 0.2, y: 0.3 }, { emoji: "🎤", x: 0.8, y: 0.7 }],
+      music: "Levels · Avicii",
+    },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.story.mediaType, "image");
+  assert.equal(created.body.story.stickers.length, 2);
+  assert.equal(created.body.story.music, "Levels · Avicii");
+
+  // Public: another user sees the story group.
+  const feed = await api("/api/stories", { token: b.body.token });
+  assert.equal(feed.body.groups.length, 1);
+  assert.equal(feed.body.groups[0].user.name, "Story Sam");
+  assert.equal(feed.body.groups[0].stories.length, 1);
+  assert.equal(feed.body.groups[0].stories[0].mine, false);
+
+  // Profile stories endpoint works.
+  const forUser = await api(`/api/stories/user/${a.body.user.id}`, { token: b.body.token });
+  assert.equal(forUser.body.stories.length, 1);
+
+  // Only the owner can delete.
+  const storyId = created.body.story.id;
+  const stranger = await api(`/api/stories/${storyId}`, { method: "DELETE", token: b.body.token });
+  assert.equal(stranger.status, 404);
+  const deleted = await api(`/api/stories/${storyId}`, { method: "DELETE", token: a.body.token });
+  assert.equal(deleted.status, 200);
+  const after = await api("/api/stories", { token: b.body.token });
+  assert.equal(after.body.groups.length, 0);
+});
+
 test("passwords are stored as bcrypt hashes, never plain text", async () => {
   await reset();
 

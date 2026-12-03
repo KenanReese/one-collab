@@ -19,6 +19,7 @@ import { MessagesScreen, ChatScreen } from "./src/screens/MessagesScreen";
 import { ProfileScreen, UserProfileScreen } from "./src/screens/ProfileScreen";
 import { CreateEventScreen, TicketScanScreen } from "./src/screens/EventScreens";
 import { CreateScreen } from "./src/screens/CreateScreen";
+import { SearchScreen } from "./src/screens/SearchScreen";
 
 type Tab = "feed" | "calendar" | "collabs" | "messages";
 
@@ -30,6 +31,7 @@ type Overlay =
   | { name: "user"; userId: string }
   | { name: "profile" }
   | { name: "create" }
+  | { name: "search" }
   | { name: "createEvent" }
   | { name: "ticketScan"; event: OCEvent };
 
@@ -172,12 +174,22 @@ function Root() {
       )}
       {top.name === "createEvent" && <CreateEventScreen token={token} onCreated={pop} onBack={pop} />}
       {top.name === "ticketScan" && <TicketScanScreen token={token} event={top.event} onBack={pop} />}
+      {top.name === "search" && (
+        <SearchScreen
+          token={token}
+          onBack={pop}
+          onOpenProfile={(user) =>
+            user.id === me.id ? push({ name: "profile" }) : push({ name: "user", userId: user.id })
+          }
+        />
+      )}
     </>
   ) : (
     <>
       {tab === "feed" && (
         <FeedScreen
           token={token}
+          me={me}
           onOpenProfile={(user) =>
             user.id === me.id ? push({ name: "profile" }) : push({ name: "user", userId: user.id })
           }
@@ -206,14 +218,16 @@ function Root() {
       <StatusBar style="light" />
       {content}
 
-      {/* Header avatar → my profile */}
+      {/* Header: search + avatar → my profile */}
       {!top && (
-        <Pressable
-          style={[styles.avatarBtn, { top: Math.max(insets.top, 24) + 16 }]}
-          onPress={() => push({ name: "profile" })}
-        >
-          <Avatar user={me} size={38} />
-        </Pressable>
+        <View style={[styles.headerActions, { top: Math.max(insets.top, 24) + 16 }]}>
+          <Pressable style={styles.searchBtn} onPress={() => push({ name: "search" })}>
+            <Ionicons name="search" size={20} color={colors.text} />
+          </Pressable>
+          <Pressable style={styles.avatarBtn} onPress={() => push({ name: "profile" })}>
+            <Avatar user={me} size={38} />
+          </Pressable>
+        </View>
       )}
 
       {/* Tab bar with center create button */}
@@ -264,13 +278,28 @@ function TabButton({
 
 const styles = StyleSheet.create({
   center: { alignItems: "center", backgroundColor: colors.bg, flex: 1, justifyContent: "center" },
+  headerActions: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    position: "absolute",
+    right: 16,
+  },
+  searchBtn: {
+    alignItems: "center",
+    backgroundColor: "rgba(24,24,27,0.9)",
+    borderColor: colors.border,
+    borderRadius: 21,
+    borderWidth: 1,
+    height: 42,
+    justifyContent: "center",
+    width: 42,
+  },
   avatarBtn: {
     borderColor: colors.accent,
     borderRadius: 22,
     borderWidth: 1.5,
     padding: 1.5,
-    position: "absolute",
-    right: 16,
   },
   tabBar: {
     alignItems: "flex-end",

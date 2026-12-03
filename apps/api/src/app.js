@@ -30,7 +30,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     }
   });
 
-  app.use(express.json({ limit: "12mb" })); // allows base64 image uploads
+  app.use(express.json({ limit: "60mb" })); // allows base64 image + short video uploads
   app.use("/uploads", express.static(social.UPLOADS_DIR));
 
   // ---------- helpers ----------
@@ -208,6 +208,42 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       await social.deleteComment(req.user.id, req.params.id);
+      res.json({ ok: true });
+    })
+  );
+
+  // ---------- stories ----------
+
+  app.post(
+    "/api/stories",
+    auth,
+    wrap(async (req, res) => {
+      const { mediaBase64, caption, stickers, music } = req.body ?? {};
+      res.status(201).json({ story: await social.createStory(req.user.id, { mediaBase64, caption, stickers, music }) });
+    })
+  );
+
+  app.get(
+    "/api/stories",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ groups: await social.storiesFeed(req.user.id) });
+    })
+  );
+
+  app.get(
+    "/api/stories/user/:id",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ stories: await social.storiesForUser(req.params.id, req.user.id) });
+    })
+  );
+
+  app.delete(
+    "/api/stories/:id",
+    auth,
+    wrap(async (req, res) => {
+      await social.deleteStory(req.user.id, req.params.id);
       res.json({ ok: true });
     })
   );

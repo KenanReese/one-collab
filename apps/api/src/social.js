@@ -28,24 +28,45 @@ function userRow(row) {
  * returns a served URL. Swap for S3/R2 in production.
  */
 export function saveImage(imageBase64) {
-  if (!imageBase64 || typeof imageBase64 !== "string") {
-    throw httpError(400, "imageBase64 is required.");
+  return saveMedia(imageBase64, { allowVideo: false });
+}
+
+/** Like saveImage but also accepts short videos (stories). */
+export function saveMedia(mediaBase64, { allowVideo = true } = {}) {
+  if (!mediaBase64 || typeof mediaBase64 !== "string") {
+    throw httpError(400, "media data is required.");
   }
-  const match = imageBase64.match(/^data:image\/(png|jpe?g|webp);base64,(.+)$/s);
-  const ext = match ? (match[1] === "png" ? "png" : match[1] === "webp" ? "webp" : "jpg") : "jpg";
-  const data = match ? match[2] : imageBase64;
+  const match = mediaBase64.match(/^data:(image\/(?:png|jpe?g|webp)|video\/(?:mp4|quicktime|webm));base64,(.+)$/s);
+  const mime = match ? match[1] : "image/jpeg";
+  const isVideo = mime.startsWith("video/");
+  if (isVideo && !allowVideo) throw httpError(400, "Only images are allowed here.");
+  const ext = isVideo
+    ? mime === "video/quicktime"
+      ? "mov"
+      : mime === "video/webm"
+      ? "webm"
+      : "mp4"
+    : mime === "image/png"
+    ? "png"
+    : mime === "image/webp"
+    ? "webp"
+    : "jpg";
+  const data = match ? match[2] : mediaBase64;
   let buffer;
   try {
     buffer = Buffer.from(data, "base64");
   } catch {
-    throw httpError(400, "Invalid image data.");
+    throw httpError(400, "Invalid media data.");
   }
-  if (buffer.length < 50) throw httpError(400, "Invalid image data.");
-  if (buffer.length > 8 * 1024 * 1024) throw httpError(413, "Image too large (max 8 MB).");
+  if (buffer.length < 50) throw httpError(400, "Invalid media data.");
+  const maxBytes = (isVideo ? 40 : 8) * 1024 * 1024;
+  if (buffer.length > maxBytes) {
+    throw httpError(413, `File too large (max ${isVideo ? 40 : 8} MB).`);
+  }
   mkdirSync(UPLOADS_DIR, { recursive: true });
   const name = `${randomUUID()}.${ext}`;
   writeFileSync(path.join(UPLOADS_DIR, name), buffer);
-  return { url: `/uploads/${name}` };
+  return { url: `/uploads/${name}`, mediaType: isVideo ? "video" : "image" };
 }
 
 // ---------- profile ----------
@@ -290,6 +311,98 @@ export async function deleteComment(userId, commentId) {
     [commentId, userId]
   );
   if (!rows[0]) throw httpError(404, "Comment not found.");
+}
+
+// ---------- stories (24-hour) ----------
+
+function storyRow(row, viewerId) {
+  return {
+    id: row.id,
+    mediaUrl: row.media_url,
+    mediaType: row.media_type,
+    caption: row.caption,
+    stickers: row.stickers ?? [],
+    music: row.music,
+    mine: row.user_id === viewerId,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+export async function createStory(userId, { mediaBase64, caption, stickers, music }) {
+  const saved = saveMedia(mediaBase64);
+  const cleanStickers = Array.isArray(stickers)
+    ? stickers
+        .slice(0, 20)
+        .filter((s) => s && typeof s.emoji === "string")
+        .map((s) => ({
+          emoji: String(s.emoji).slice(0, 8),
+          x: Math.min(Math.max(Number(s.x) || 0.5, 0), 1),
+          y: Math.min(Math.max(Number(s.y) || 0.5, 0), 1),
+        }))
+    : [];
+  const { rows } = await query(
+    `INSERT INTO stories (id, user_id, media_url, media_type, caption, stickers, music)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [
+      randomUUID(),
+      userId,
+      saved.url,
+      saved.mediaType,
+      (caption ?? "").trim().slice(0, 200),
+      JSON.stringify(cleanStickers),
+      music && String(music).trim() ? String(music).trim().slice(0, 100) : null,
+    ]
+  );
+  return storyRow(rows[0], userId);
+}
+
+const STORY_SELECT = `
+  SELECT s.*, u.name, u.handle, u.email, u.bio, u.avatar_url, u.created_at AS user_created_at
+  FROM stories s JOIN users u ON u.id = s.user_id
+  WHERE s.created_at > now() - interval '24 hours'`;
+
+/** Active stories grouped by user — the viewer's own group first, then most recent. */
+export async function storiesFeed(viewerId) {
+  const { rows } = await query(`${STORY_SELECT} ORDER BY s.user_id, s.created_at ASC`);
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.user_id)) {
+      groups.set(row.user_id, {
+        user: publicUser({
+          id: row.user_id,
+          name: row.name,
+          handle: row.handle,
+          email: row.email,
+          bio: row.bio,
+          avatarUrl: row.avatar_url,
+          createdAt: row.user_created_at.toISOString(),
+        }),
+        stories: [],
+      });
+    }
+    groups.get(row.user_id).stories.push(storyRow(row, viewerId));
+  }
+  const list = [...groups.values()].sort(
+    (a, b) =>
+      b.stories[b.stories.length - 1].createdAt.localeCompare(a.stories[a.stories.length - 1].createdAt)
+  );
+  const mineIdx = list.findIndex((g) => g.user.id === viewerId);
+  if (mineIdx > 0) list.unshift(list.splice(mineIdx, 1)[0]);
+  return list;
+}
+
+export async function storiesForUser(userId, viewerId) {
+  if (!UUID_RE.test(userId ?? "")) return [];
+  const { rows } = await query(`${STORY_SELECT} AND s.user_id = $1 ORDER BY s.created_at ASC`, [userId]);
+  return rows.map((r) => storyRow(r, viewerId));
+}
+
+export async function deleteStory(userId, storyId) {
+  const { rows } = await query(`DELETE FROM stories WHERE id = $1 AND user_id = $2 RETURNING id`, [
+    storyId,
+    userId,
+  ]);
+  if (!rows[0]) throw httpError(404, "Story not found.");
 }
 
 // ---------- messages ----------

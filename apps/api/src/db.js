@@ -140,6 +140,20 @@ CREATE TABLE IF NOT EXISTS tickets (
 CREATE INDEX IF NOT EXISTS tickets_event_idx ON tickets (event_id);
 CREATE INDEX IF NOT EXISTS tickets_buyer_idx ON tickets (buyer_id);
 
+CREATE TABLE IF NOT EXISTS stories (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id),
+  media_url text NOT NULL,
+  media_type text NOT NULL DEFAULT 'image' CHECK (media_type IN ('image', 'video')),
+  caption text NOT NULL DEFAULT '',
+  stickers jsonb NOT NULL DEFAULT '[]',
+  music text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS stories_user_idx ON stories (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS stories_created_idx ON stories (created_at DESC);
+
 CREATE TABLE IF NOT EXISTS follows (
   follower_id uuid NOT NULL REFERENCES users(id),
   followee_id uuid NOT NULL REFERENCES users(id),
