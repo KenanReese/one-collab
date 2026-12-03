@@ -135,6 +135,15 @@ export type BuyTicketResult = {
 
 export type StorySticker = { emoji: string; x: number; y: number };
 
+export type Track = {
+  id: string;
+  title: string;
+  artist: string;
+  artworkUrl: string | null;
+  previewUrl: string;
+  durationMs?: number | null;
+};
+
 export type Story = {
   id: string;
   mediaUrl: string;
@@ -142,6 +151,7 @@ export type Story = {
   caption: string;
   stickers: StorySticker[];
   music: string | null;
+  track: Track | null;
   mine: boolean;
   viewCount: number;
   createdAt: string;
@@ -330,8 +340,10 @@ export const api = {
     request<{ stories: Story[] }>(`/api/stories/user/${userId}`, { token }),
   createStory: (
     token: string,
-    body: { mediaBase64: string; caption?: string; stickers?: StorySticker[]; music?: string }
+    body: { mediaBase64: string; caption?: string; stickers?: StorySticker[]; music?: string; track?: Track | null }
   ) => request<{ story: Story }>("/api/stories", { method: "POST", token, body }),
+  searchMusic: (token: string, q: string) =>
+    request<{ tracks: Track[] }>(`/api/music/search?q=${encodeURIComponent(q)}`, { token }),
   deleteStory: (token: string, id: string) =>
     request<{ ok: boolean }>(`/api/stories/${id}`, { method: "DELETE", token }),
   viewStory: (token: string, id: string) =>

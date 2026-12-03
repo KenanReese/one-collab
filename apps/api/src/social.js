@@ -323,6 +323,7 @@ function storyRow(row, viewerId, viewCount = 0) {
     caption: row.caption,
     stickers: row.stickers ?? [],
     music: row.music,
+    track: row.track ?? null,
     mine: row.user_id === viewerId,
     viewCount,
     createdAt: row.created_at.toISOString(),
@@ -340,7 +341,7 @@ async function viewCountsFor(storyIds) {
   return map;
 }
 
-export async function createStory(userId, { mediaBase64, caption, stickers, music }) {
+export async function createStory(userId, { mediaBase64, caption, stickers, music, track }) {
   const saved = saveMedia(mediaBase64);
   const cleanStickers = Array.isArray(stickers)
     ? stickers
@@ -352,9 +353,14 @@ export async function createStory(userId, { mediaBase64, caption, stickers, musi
           y: Math.min(Math.max(Number(s.y) || 0.5, 0), 1),
         }))
     : [];
+  const musicText = track?.title
+    ? `${String(track.title).slice(0, 80)} · ${String(track.artist ?? "").slice(0, 60)}`
+    : music && String(music).trim()
+    ? String(music).trim().slice(0, 100)
+    : null;
   const { rows } = await query(
-    `INSERT INTO stories (id, user_id, media_url, media_type, caption, stickers, music)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    `INSERT INTO stories (id, user_id, media_url, media_type, caption, stickers, music, track)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
     [
       randomUUID(),
       userId,
@@ -362,7 +368,8 @@ export async function createStory(userId, { mediaBase64, caption, stickers, musi
       saved.mediaType,
       (caption ?? "").trim().slice(0, 200),
       JSON.stringify(cleanStickers),
-      music && String(music).trim() ? String(music).trim().slice(0, 100) : null,
+      musicText,
+      track ? JSON.stringify(track) : null,
     ]
   );
   return storyRow(rows[0], userId);

@@ -686,13 +686,29 @@ test("stories: post with stickers and music, grouped feed, owner delete", async 
       mediaBase64: png,
       caption: "Backstage 🔥",
       stickers: [{ emoji: "🔥", x: 0.2, y: 0.3 }, { emoji: "🎤", x: 0.8, y: 0.7 }],
-      music: "Levels · Avicii",
+      track: {
+        id: "123",
+        title: "Levels",
+        artist: "Avicii",
+        artworkUrl: "https://example.com/art.jpg",
+        previewUrl: "https://audio.example.com/preview.m4a",
+      },
     },
   });
   assert.equal(created.status, 201);
   assert.equal(created.body.story.mediaType, "image");
   assert.equal(created.body.story.stickers.length, 2);
   assert.equal(created.body.story.music, "Levels · Avicii");
+  assert.equal(created.body.story.track.previewUrl, "https://audio.example.com/preview.m4a");
+
+  // Insecure preview URLs are stripped.
+  const badTrack = await api("/api/stories", {
+    method: "POST",
+    token: b.body.token,
+    body: { mediaBase64: png, track: { title: "X", previewUrl: "http://evil.com/x.mp3" } },
+  });
+  assert.equal(badTrack.body.story.track, null);
+  await api(`/api/stories/${badTrack.body.story.id}`, { method: "DELETE", token: b.body.token });
 
   // Public: another user sees the story group.
   const feed = await api("/api/stories", { token: b.body.token });

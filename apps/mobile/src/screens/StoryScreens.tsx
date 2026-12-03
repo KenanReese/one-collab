@@ -18,6 +18,7 @@ import {
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { useAudioPlayer, setAudioModeAsync } from "expo-audio";
 import {
   absUrl,
   api,
@@ -25,6 +26,7 @@ import {
   type StoryGroup,
   type StorySticker,
   type StoryViewer as ViewerEntry,
+  type Track,
   type PublicUser,
 } from "../api";
 import { Avatar, Button, ErrorBanner } from "../components";
@@ -32,6 +34,123 @@ import { colors } from "../theme";
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
 const EMOJIS = ["🔥", "❤️", "🎉", "😂", "🎤", "🎧", "💯", "👀", "✨", "🙌", "📸", "💃", "🕺", "🎟️", "💸", "⭐"];
+
+// Let story music play even when the iOS silent switch is on.
+setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+
+/** Search the music library and pick a track (30s preview). */
+function MusicPicker({
+  token,
+  onSelect,
+  onClose,
+}: {
+  token: string;
+  onSelect: (track: Track) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const preview = useAudioPlayer();
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      if (!q.trim()) {
+        setTracks([]);
+        return;
+      }
+      try {
+        const { tracks } = await api.searchMusic(token, q.trim());
+        setTracks(tracks);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Search failed.");
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [q, token]);
+
+  useEffect(() => {
+    return () => {
+      preview.pause();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function togglePreview(track: Track) {
+    if (playingId === track.id) {
+      preview.pause();
+      setPlayingId(null);
+    } else {
+      preview.replace({ uri: track.previewUrl });
+      preview.play();
+      setPlayingId(track.id);
+    }
+  }
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.pickerBackdrop}>
+        <View style={styles.pickerSheet}>
+          <Text style={{ color: colors.text, fontSize: 17, fontWeight: "800", marginBottom: 10 }}>
+            🎵 Add music
+          </Text>
+          <TextInput
+            style={styles.composeInput}
+            placeholder="Search songs or artists…"
+            placeholderTextColor={colors.muted}
+            autoFocus
+            value={q}
+            onChangeText={setQ}
+          />
+          <ErrorBanner message={error} />
+          <ScrollView style={{ marginTop: 10, maxHeight: 320 }} keyboardShouldPersistTaps="handled">
+            {tracks.map((t) => (
+              <View key={t.id} style={styles.trackRow}>
+                <Pressable onPress={() => togglePreview(t)}>
+                  {t.artworkUrl ? (
+                    <Image source={{ uri: t.artworkUrl }} style={styles.trackArt} />
+                  ) : (
+                    <View style={[styles.trackArt, { alignItems: "center", justifyContent: "center" }]}>
+                      <Text>🎵</Text>
+                    </View>
+                  )}
+                  <View style={styles.trackPlayBadge}>
+                    <Text style={{ color: "#fff", fontSize: 10 }}>{playingId === t.id ? "⏸" : "▶"}</Text>
+                  </View>
+                </Pressable>
+                <Pressable style={{ flex: 1, marginHorizontal: 10 }} onPress={() => togglePreview(t)}>
+                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: "700" }} numberOfLines={1}>
+                    {t.title}
+                  </Text>
+                  <Text style={{ color: colors.muted, fontSize: 12 }} numberOfLines={1}>
+                    {t.artist}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={styles.trackUseBtn}
+                  onPress={() => {
+                    preview.pause();
+                    onSelect(t);
+                  }}
+                >
+                  <Text style={{ color: "#09090b", fontSize: 12, fontWeight: "800" }}>Use</Text>
+                </Pressable>
+              </View>
+            ))}
+            {q.trim() !== "" && tracks.length === 0 && !error && (
+              <Text style={{ color: colors.muted, paddingVertical: 20, textAlign: "center" }}>
+                No songs found.
+              </Text>
+            )}
+          </ScrollView>
+          <Button title="Close" onPress={onClose} variant="secondary" />
+        </View>
+      </View>
+    </Modal>
+  );
+}
 
 export type CapturedMedia = { base64DataUrl: string; mediaType: "image" | "video"; previewUri: string };
 
@@ -244,7 +363,8 @@ function StoryComposer({
   const [stickers, setStickers] = useState<StorySticker[]>([]);
   const [selectedEmoji, setSelectedEmoji] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
-  const [music, setMusic] = useState("");
+  const [track, setTrack] = useState<Track | null>(null);
+  const [musicOpen, setMusicOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -269,7 +389,7 @@ function StoryComposer({
         mediaBase64: media.base64DataUrl,
         caption,
         stickers,
-        music: music.trim() || undefined,
+        track,
       });
       onPosted();
     } catch (err) {
@@ -327,13 +447,21 @@ function StoryComposer({
             value={caption}
             onChangeText={setCaption}
           />
-          <TextInput
-            style={styles.composeInput}
-            placeholder="🎵 Add music (song · artist)"
-            placeholderTextColor={colors.muted}
-            value={music}
-            onChangeText={setMusic}
-          />
+          {track ? (
+            <View style={styles.trackPill}>
+              {track.artworkUrl && <Image source={{ uri: track.artworkUrl }} style={styles.trackPillArt} />}
+              <Text style={{ color: colors.text, flex: 1, fontSize: 13 }} numberOfLines={1}>
+                🎵 {track.title} · {track.artist}
+              </Text>
+              <Pressable onPress={() => setTrack(null)}>
+                <Text style={{ color: colors.danger, fontSize: 16, paddingHorizontal: 6 }}>✕</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable style={styles.addMusicBtn} onPress={() => setMusicOpen(true)}>
+              <Text style={{ color: colors.text, fontSize: 14 }}>🎵 Add music</Text>
+            </Pressable>
+          )}
           <ErrorBanner message={error} />
           <View style={{ flexDirection: "row", gap: 10 }}>
             <View style={{ flex: 1 }}>
@@ -343,6 +471,16 @@ function StoryComposer({
           </View>
         </View>
       </View>
+      {musicOpen && (
+        <MusicPicker
+          token={token}
+          onClose={() => setMusicOpen(false)}
+          onSelect={(t) => {
+            setTrack(t);
+            setMusicOpen(false);
+          }}
+        />
+      )}
     </Modal>
   );
 }
@@ -351,6 +489,22 @@ function StoryComposer({
 
 const IMAGE_DURATION_MS = 5000;
 const VIDEO_DURATION_MS = 15000;
+
+/** Looping 30s track preview that plays alongside a story. */
+function StoryAudio({ url, paused }: { url: string; paused: boolean }) {
+  const player = useAudioPlayer({ uri: url });
+  useEffect(() => {
+    player.loop = true;
+    if (paused) player.pause();
+    else player.play();
+  }, [player, paused]);
+  useEffect(() => {
+    return () => {
+      player.pause();
+    };
+  }, [player]);
+  return null;
+}
 
 export function StoryViewer({
   token,
@@ -438,6 +592,11 @@ export function StoryViewer({
     p.play();
   });
 
+  // When a track is attached, the track is the soundtrack — mute the clip's own audio.
+  useEffect(() => {
+    if (story?.mediaType === "video") player.muted = Boolean(story?.track);
+  }, [story, player]);
+
   async function remove() {
     if (!story) return;
     try {
@@ -465,6 +624,10 @@ export function StoryViewer({
           <Image key={story.id} source={{ uri: mediaUrl }} style={StyleSheet.absoluteFill} resizeMode="contain" />
         ) : (
           <ActivityIndicator color={colors.accent} style={{ flex: 1 }} />
+        )}
+
+        {story.track?.previewUrl && (
+          <StoryAudio key={`audio-${story.id}`} url={story.track.previewUrl} paused={paused || viewersOpen} />
         )}
 
         {story.stickers.map((st, i) => (
@@ -506,6 +669,9 @@ export function StoryViewer({
         <View style={styles.viewerFooter}>
           {story.music && (
             <View style={styles.musicPill}>
+              {story.track?.artworkUrl && (
+                <Image source={{ uri: story.track.artworkUrl }} style={styles.musicPillArt} />
+              )}
               <Text style={{ color: colors.text, fontSize: 13 }}>🎵 {story.music}</Text>
             </View>
           )}
@@ -674,10 +840,69 @@ const styles = StyleSheet.create({
   },
   viewerFooter: { alignItems: "flex-start", bottom: 46, gap: 8, left: 16, position: "absolute", right: 16 },
   musicPill: {
+    alignItems: "center",
     backgroundColor: "rgba(0,0,0,0.65)",
+    borderRadius: 999,
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  musicPillArt: { borderRadius: 4, height: 22, width: 22 },
+  pickerBackdrop: { backgroundColor: "rgba(0,0,0,0.7)", flex: 1, justifyContent: "flex-end" },
+  pickerSheet: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    gap: 8,
+    padding: 18,
+    paddingBottom: 30,
+  },
+  trackRow: {
+    alignItems: "center",
+    borderBottomColor: colors.border,
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    paddingVertical: 8,
+  },
+  trackArt: { backgroundColor: colors.bg, borderRadius: 8, height: 46, width: 46 },
+  trackPlayBadge: {
+    alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.65)",
+    borderRadius: 9,
+    bottom: 2,
+    height: 18,
+    justifyContent: "center",
+    position: "absolute",
+    right: 2,
+    width: 18,
+  },
+  trackUseBtn: {
+    backgroundColor: colors.accent,
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 7,
+  },
+  trackPill: {
+    alignItems: "center",
+    backgroundColor: colors.card,
+    borderColor: colors.accent,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  trackPillArt: { borderRadius: 6, height: 30, width: 30 },
+  addMusicBtn: {
+    alignItems: "center",
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 12,
+    borderStyle: "dashed",
+    borderWidth: 1,
+    paddingVertical: 11,
   },
   viewerCaption: {
     backgroundColor: "rgba(0,0,0,0.65)",

@@ -4,6 +4,7 @@ import * as store from "./store.js";
 import * as social from "./social.js";
 import * as events from "./events.js";
 import * as admin from "./admin.js";
+import { searchMusic, cleanTrack } from "./music.js";
 import { sendPush } from "./push.js";
 import { signToken, verifyToken, verifyPassword } from "./auth.js";
 import { createPaymentProvider } from "./payments/index.js";
@@ -218,8 +219,24 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/stories",
     auth,
     wrap(async (req, res) => {
-      const { mediaBase64, caption, stickers, music } = req.body ?? {};
-      res.status(201).json({ story: await social.createStory(req.user.id, { mediaBase64, caption, stickers, music }) });
+      const { mediaBase64, caption, stickers, music, track } = req.body ?? {};
+      res.status(201).json({
+        story: await social.createStory(req.user.id, {
+          mediaBase64,
+          caption,
+          stickers,
+          music,
+          track: cleanTrack(track),
+        }),
+      });
+    })
+  );
+
+  app.get(
+    "/api/music/search",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ tracks: await searchMusic((req.query.q ?? "").toString()) });
     })
   );
 

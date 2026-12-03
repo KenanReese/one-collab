@@ -182,6 +182,7 @@ CREATE INDEX IF NOT EXISTS messages_sender_idx ON messages (sender_id, created_a
 CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages (recipient_id, created_at);
 
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS story_id uuid REFERENCES stories(id) ON DELETE SET NULL;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS track jsonb;
 `;
 
 export async function initSchema() {

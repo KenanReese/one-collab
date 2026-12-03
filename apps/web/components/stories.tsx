@@ -9,6 +9,7 @@ import {
   type StoryGroup,
   type StorySticker,
   type StoryViewerEntry,
+  type Track,
   type User,
 } from "@/lib/api";
 import { UserAvatar } from "./app-shell";
@@ -16,6 +17,109 @@ import { UserAvatar } from "./app-shell";
 const EMOJIS = ["🔥", "❤️", "🎉", "😂", "🎤", "🎧", "💯", "👀", "✨", "🙌", "📸", "💸"];
 const IMAGE_MS = 5000;
 const VIDEO_MS = 15000;
+
+/** Search the music library (30s previews) and pick a track. */
+function MusicPicker({
+  token,
+  onSelect,
+  onClose,
+}: {
+  token: string;
+  onSelect: (t: Track) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      if (!q.trim()) {
+        setTracks([]);
+        return;
+      }
+      try {
+        const { tracks } = await api.searchMusic(token, q.trim());
+        setTracks(tracks);
+      } catch {
+        // transient
+      }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q, token]);
+
+  useEffect(() => () => audioRef.current?.pause(), []);
+
+  function togglePreview(t: Track) {
+    if (playingId === t.id) {
+      audioRef.current?.pause();
+      setPlayingId(null);
+      return;
+    }
+    audioRef.current?.pause();
+    audioRef.current = new Audio(t.previewUrl);
+    audioRef.current.play().catch(() => {});
+    setPlayingId(t.id);
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 sm:items-center" onClick={onClose}>
+      <div
+        className="w-full max-w-md rounded-t-2xl border border-white/10 bg-zinc-900 p-5 sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h4 className="mb-3 font-bold text-white">🎵 Add music</h4>
+        <input
+          autoFocus
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search songs or artists…"
+          className="w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+        />
+        <div className="mt-3 max-h-72 space-y-1 overflow-y-auto">
+          {tracks.map((t) => (
+            <div key={t.id} className="flex items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-white/5">
+              <button onClick={() => togglePreview(t)} className="relative shrink-0">
+                {t.artworkUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={t.artworkUrl} alt="" className="h-11 w-11 rounded-lg object-cover" />
+                ) : (
+                  <span className="grid h-11 w-11 place-items-center rounded-lg bg-zinc-800">🎵</span>
+                )}
+                <span className="absolute bottom-0.5 right-0.5 grid h-4 w-4 place-items-center rounded-full bg-black/70 text-[9px] text-white">
+                  {playingId === t.id ? "⏸" : "▶"}
+                </span>
+              </button>
+              <button onClick={() => togglePreview(t)} className="min-w-0 flex-1 text-left">
+                <span className="block truncate text-sm font-bold text-white">{t.title}</span>
+                <span className="block truncate text-xs text-zinc-500">{t.artist}</span>
+              </button>
+              <button
+                onClick={() => {
+                  audioRef.current?.pause();
+                  onSelect(t);
+                }}
+                className="rounded-full bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-300"
+              >
+                Use
+              </button>
+            </div>
+          ))}
+          {q.trim() !== "" && tracks.length === 0 && (
+            <p className="py-6 text-center text-sm text-zinc-500">No songs found.</p>
+          )}
+        </div>
+        <button
+          onClick={onClose}
+          className="mt-3 w-full rounded-xl border border-white/15 py-2 text-sm text-zinc-300 hover:bg-white/5"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function StoriesRow({ token, me }: { token: string; me: User }) {
   const [groups, setGroups] = useState<StoryGroup[]>([]);
@@ -124,7 +228,8 @@ function StoryComposer({
   const [selected, setSelected] = useState<string | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [caption, setCaption] = useState("");
-  const [music, setMusic] = useState("");
+  const [track, setTrack] = useState<Track | null>(null);
+  const [musicOpen, setMusicOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -148,7 +253,7 @@ function StoryComposer({
     setBusy(true);
     setError(null);
     try {
-      await api.createStory(token, { mediaBase64: media, caption, stickers, music: music.trim() || undefined });
+      await api.createStory(token, { mediaBase64: media, caption, stickers, track });
       onPosted();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not post your story.");
@@ -218,12 +323,27 @@ function StoryComposer({
           placeholder="Add a caption…"
           className="mt-2 w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
         />
-        <input
-          value={music}
-          onChange={(e) => setMusic(e.target.value)}
-          placeholder="🎵 Add music (song · artist)"
-          className="mt-2 w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
-        />
+        {track ? (
+          <div className="mt-2 flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-zinc-900 px-3 py-2">
+            {track.artworkUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={track.artworkUrl} alt="" className="h-8 w-8 rounded-md object-cover" />
+            )}
+            <span className="min-w-0 flex-1 truncate text-sm text-white">
+              🎵 {track.title} · {track.artist}
+            </span>
+            <button onClick={() => setTrack(null)} className="px-1 text-red-300">
+              ✕
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => setMusicOpen(true)}
+            className="mt-2 w-full rounded-xl border border-dashed border-white/15 bg-zinc-900 py-2.5 text-sm text-zinc-300 hover:border-white/30"
+          >
+            🎵 Add music
+          </button>
+        )}
         {error && <p className="mt-2 text-sm text-red-300">{error}</p>}
         <div className="mt-3 flex gap-3">
           <button
@@ -238,6 +358,16 @@ function StoryComposer({
           </button>
         </div>
       </div>
+      {musicOpen && (
+        <MusicPicker
+          token={token}
+          onClose={() => setMusicOpen(false)}
+          onSelect={(t) => {
+            setTrack(t);
+            setMusicOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -332,10 +462,22 @@ function StoryViewer({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95" onClick={onClose}>
       <div className="relative h-[85vh] w-full max-w-md overflow-hidden rounded-2xl bg-zinc-950" onClick={(e) => e.stopPropagation()}>
         {story.mediaType === "video" ? (
-          <video key={story.id} src={url} className="h-full w-full object-contain" autoPlay playsInline onEnded={advance} />
+          <video
+            key={story.id}
+            src={url}
+            className="h-full w-full object-contain"
+            autoPlay
+            playsInline
+            muted={Boolean(story.track)}
+            onEnded={advance}
+          />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img key={story.id} src={url} alt={story.caption || "Story"} className="h-full w-full object-contain" />
+        )}
+
+        {story.track?.previewUrl && !paused && !viewersOpen && (
+          <audio key={`audio-${story.id}`} src={story.track.previewUrl} autoPlay loop />
         )}
 
         {story.stickers.map((st, i) => (
@@ -372,7 +514,11 @@ function StoryViewer({
         {/* footer */}
         <div className="absolute bottom-5 left-4 right-4 space-y-2">
           {story.music && (
-            <span className="inline-block rounded-full bg-black/60 px-4 py-1.5 text-sm text-white">
+            <span className="inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-1.5 text-sm text-white">
+              {story.track?.artworkUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={story.track.artworkUrl} alt="" className="h-5 w-5 rounded object-cover" />
+              )}
               🎵 {story.music}
             </span>
           )}
