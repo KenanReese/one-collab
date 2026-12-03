@@ -3,6 +3,7 @@ import cors from "cors";
 import * as store from "./store.js";
 import * as social from "./social.js";
 import * as events from "./events.js";
+import * as admin from "./admin.js";
 import { sendPush } from "./push.js";
 import { signToken, verifyToken, verifyPassword } from "./auth.js";
 import { createPaymentProvider } from "./payments/index.js";
@@ -62,6 +63,13 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     }
   }
 
+  function adminOnly(req, res, next) {
+    if (req.user?.role !== "admin") {
+      return res.status(403).json({ error: "Admin access required." });
+    }
+    next();
+  }
+
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
   // ---------- routes ----------
@@ -78,7 +86,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
       if (String(password).length < 8) {
         throw store.httpError(400, "Password must be at least 8 characters.");
       }
-      const user = await store.createUser({ name, email, password, handle });
+      const user = await store.ensureAdminRole(await store.createUser({ name, email, password, handle }));
       res.status(201).json({ token: signToken(user.id), user: me(user) });
     })
   );
@@ -91,6 +99,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
       if (!user || !password || !(await verifyPassword(password, user.passwordHash))) {
         throw store.httpError(401, "Invalid email or password.");
       }
+      await store.ensureAdminRole(user);
       res.json({ token: signToken(user.id), user: me(user) });
     })
   );
@@ -593,6 +602,83 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     })
   );
 
+  // ---------- admin ----------
+
+  app.get(
+    "/api/admin/stats",
+    auth,
+    adminOnly,
+    wrap(async (_req, res) => {
+      res.json(await admin.stats());
+    })
+  );
+
+  app.get(
+    "/api/admin/posts",
+    auth,
+    adminOnly,
+    wrap(async (_req, res) => {
+      res.json({ posts: await admin.listPosts() });
+    })
+  );
+
+  app.delete(
+    "/api/admin/posts/:id",
+    auth,
+    adminOnly,
+    wrap(async (req, res) => {
+      await admin.removePost(req.params.id);
+      res.json({ ok: true });
+    })
+  );
+
+  app.get(
+    "/api/admin/transactions",
+    auth,
+    adminOnly,
+    wrap(async (_req, res) => {
+      res.json(await admin.listTransactions());
+    })
+  );
+
+  app.get(
+    "/api/admin/users",
+    auth,
+    adminOnly,
+    wrap(async (_req, res) => {
+      res.json({ users: await admin.listUsers() });
+    })
+  );
+
+  // Admin arbitration: force-resolve any disputed collab.
+  app.post(
+    "/api/admin/collabs/:id/resolve",
+    auth,
+    adminOnly,
+    wrap(async (req, res) => {
+      const collab = await store.getCollab(req.params.id);
+      if (!collab) throw store.httpError(404, "Collab not found.");
+      if (collab.status !== "disputed") throw store.httpError(409, "Collab is not disputed.");
+      const outcome = req.body?.outcome;
+      if (!["refund", "release"].includes(outcome)) {
+        throw store.httpError(400, "outcome must be 'refund' or 'release'.");
+      }
+      const payer = await store.getUser(collab.payerId);
+      const payee = await store.getUser(collab.payeeId);
+      let paymentMeta = {};
+      if (collab.payment.heldCents > 0) {
+        paymentMeta =
+          outcome === "refund"
+            ? await payments.refund({ collab, payer })
+            : await payments.release({ collab, payee });
+      }
+      const resolved = await store.resolveDispute(collab, req.user, outcome, paymentMeta);
+      sendPush(payer, "Dispute resolved by One Collab", outcome === "refund" ? `Your deposit for “${collab.title}” was refunded.` : `Payment for “${collab.title}” was released to ${payee.name}.`, { collabId: collab.id });
+      sendPush(payee, "Dispute resolved by One Collab", outcome === "release" ? `You were paid for “${collab.title}”.` : `The deposit for “${collab.title}” was refunded to ${payer.name}.`, { collabId: collab.id });
+      res.json({ collab: await store.collabView(resolved, req.user) });
+    })
+  );
+
   // ---------- errors ----------
 
   app.use((err, _req, res, _next) => {
@@ -605,5 +691,5 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
 }
 
 function me(user) {
-  return { ...store.publicUser(user), balanceCents: user.balanceCents };
+  return { ...store.publicUser(user), balanceCents: user.balanceCents, role: user.role ?? "user" };
 }

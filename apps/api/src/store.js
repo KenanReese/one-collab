@@ -22,6 +22,7 @@ function rowToUser(row) {
     bio: row.bio ?? "",
     avatarUrl: row.avatar_url,
     pushToken: row.push_token,
+    role: row.role ?? "user",
     createdAt: row.created_at.toISOString(),
   };
 }
@@ -94,6 +95,19 @@ export async function setStripeAccount(userId, accountId) {
 
 export async function setPushToken(userId, token) {
   await query(`UPDATE users SET push_token = $2 WHERE id = $1`, [userId, token ?? null]);
+}
+
+/** Promote accounts listed in ADMIN_EMAILS (comma-separated) to admin on sign-in. */
+export async function ensureAdminRole(user) {
+  const admins = (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (user.role !== "admin" && admins.includes(user.email)) {
+    await query(`UPDATE users SET role = 'admin' WHERE id = $1`, [user.id]);
+    user.role = "admin";
+  }
+  return user;
 }
 
 export function publicUser(user) {

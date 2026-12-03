@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS comments (
 CREATE INDEX IF NOT EXISTS comments_post_idx ON comments (post_id, created_at);
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS push_token text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user';
 ALTER TABLE collabs ADD COLUMN IF NOT EXISTS dispute jsonb;
 
 CREATE TABLE IF NOT EXISTS events (

@@ -19,7 +19,7 @@ export default function SignupPage() {
     try {
       const { token } = await api.register(form);
       session.save(token);
-      router.push("/dashboard");
+      router.push("/app");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
       setBusy(false);

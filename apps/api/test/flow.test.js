@@ -585,6 +585,86 @@ test("events: host sells presale tickets, buyer gets QR, host scans at the door"
   assert.equal(myTickets.body.tickets[0].event.title, "Warehouse 9: NYE Party");
 });
 
+test("admin: stats, moderation, transactions, and dispute arbitration", async () => {
+  await reset();
+  process.env.ADMIN_EMAILS = "boss@oc.com";
+
+  const boss = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Boss", email: "boss@oc.com", password: "password-123" },
+  });
+  assert.equal(boss.body.user.role, "admin");
+
+  const a = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Alice", email: "alice@oc.com", password: "password-123" },
+  });
+  assert.equal(a.body.user.role, "user");
+
+  // Non-admin is locked out.
+  const denied = await api("/api/admin/stats", { token: a.body.token });
+  assert.equal(denied.status, 403);
+
+  // Alice posts something; admin sees it and can remove it.
+  const png =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  await api("/api/posts", { method: "POST", token: a.body.token, body: { imageBase64: png, caption: "spam" } });
+
+  const posts = await api("/api/admin/posts", { token: boss.body.token });
+  assert.equal(posts.body.posts.length, 1);
+  const removed = await api(`/api/admin/posts/${posts.body.posts[0].id}`, {
+    method: "DELETE",
+    token: boss.body.token,
+  });
+  assert.equal(removed.status, 200);
+  const feedAfter = await api("/api/feed", { token: a.body.token });
+  assert.equal(feedAfter.body.posts.length, 0);
+
+  // A disputed collab shows in transactions; admin force-resolves it.
+  const b = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Bob", email: "bob@oc.com", password: "password-123" },
+  });
+  const { body: created } = await api("/api/collabs", {
+    method: "POST",
+    token: a.body.token,
+    body: { payeeEmail: "bob@oc.com", title: "Gig", amountCents: 10000, scheduledAt: "2026-12-30T10:00:00.000Z" },
+  });
+  const id = created.collab.id;
+  await api(`/api/collabs/${id}/accept`, { method: "POST", token: b.body.token });
+  await api(`/api/collabs/${id}/fund`, { method: "POST", token: a.body.token });
+  await api(`/api/collabs/${id}/dispute`, {
+    method: "POST",
+    token: a.body.token,
+    body: { reason: "No show." },
+  });
+
+  const tx = await api("/api/admin/transactions", { token: boss.body.token });
+  assert.equal(tx.body.collabs.length, 1);
+  assert.equal(tx.body.collabs[0].status, "disputed");
+  assert.equal(tx.body.collabs[0].disputeReason, "No show.");
+
+  const stats = await api("/api/admin/stats", { token: boss.body.token });
+  assert.equal(stats.body.collabs.disputed, 1);
+  assert.equal(stats.body.escrowHeldCents, 10000);
+
+  // Admin arbitrates: refund the payer (bypasses the opener restriction).
+  const resolved = await api(`/api/admin/collabs/${id}/resolve`, {
+    method: "POST",
+    token: boss.body.token,
+    body: { outcome: "refund" },
+  });
+  assert.equal(resolved.body.collab.status, "cancelled");
+
+  const alice = await api("/api/users/me", { token: a.body.token });
+  assert.equal(alice.body.user.balanceCents, 50000);
+
+  const users = await api("/api/admin/users", { token: boss.body.token });
+  assert.equal(users.body.users.length, 3);
+
+  delete process.env.ADMIN_EMAILS;
+});
+
 test("passwords are stored as bcrypt hashes, never plain text", async () => {
   await reset();
 
