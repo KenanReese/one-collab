@@ -693,6 +693,8 @@ test("stories: post with stickers and music, grouped feed, owner delete", async 
         artworkUrl: "https://example.com/art.jpg",
         previewUrl: "https://audio.example.com/preview.m4a",
       },
+      musicStyle: "pill",
+      textOverlay: { text: "Tour starts tonight", style: "neon", x: 0.2, y: 0.3 },
     },
   });
   assert.equal(created.status, 201);
@@ -700,6 +702,19 @@ test("stories: post with stickers and music, grouped feed, owner delete", async 
   assert.equal(created.body.story.stickers.length, 2);
   assert.equal(created.body.story.music, "Levels · Avicii");
   assert.equal(created.body.story.track.previewUrl, "https://audio.example.com/preview.m4a");
+  assert.equal(created.body.story.musicStyle, "pill");
+  assert.equal(created.body.story.textOverlay.text, "Tour starts tonight");
+  assert.equal(created.body.story.textOverlay.style, "neon");
+
+  // Unknown styles fall back safely.
+  const fallback = await api("/api/stories", {
+    method: "POST",
+    token: a.body.token,
+    body: { mediaBase64: png, musicStyle: "banner", textOverlay: { text: "hi", style: "comic-sans" } },
+  });
+  assert.equal(fallback.body.story.musicStyle, "card");
+  assert.equal(fallback.body.story.textOverlay.style, "classic");
+  await api(`/api/stories/${fallback.body.story.id}`, { method: "DELETE", token: a.body.token });
 
   // Insecure preview URLs are stripped.
   const badTrack = await api("/api/stories", {

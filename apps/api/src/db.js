@@ -183,6 +183,8 @@ CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages (recipient_id, cre
 
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS story_id uuid REFERENCES stories(id) ON DELETE SET NULL;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS track jsonb;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS music_style text NOT NULL DEFAULT 'card';
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS text_overlay jsonb;
 `;
 
 export async function initSchema() {

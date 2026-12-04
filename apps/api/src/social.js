@@ -315,6 +315,19 @@ export async function deleteComment(userId, commentId) {
 
 // ---------- stories (24-hour) ----------
 
+const MUSIC_STYLES = ["card", "pill", "hidden"];
+const TEXT_STYLES = ["classic", "bar", "accent", "neon", "mono", "serif"];
+
+function cleanTextOverlay(t) {
+  if (!t || typeof t !== "object" || typeof t.text !== "string" || !t.text.trim()) return null;
+  return {
+    text: t.text.trim().slice(0, 150),
+    style: TEXT_STYLES.includes(t.style) ? t.style : "classic",
+    x: Math.min(Math.max(Number(t.x) || 0.1, 0), 0.95),
+    y: Math.min(Math.max(Number(t.y) || 0.4, 0), 0.95),
+  };
+}
+
 function storyRow(row, viewerId, viewCount = 0) {
   return {
     id: row.id,
@@ -324,6 +337,8 @@ function storyRow(row, viewerId, viewCount = 0) {
     stickers: row.stickers ?? [],
     music: row.music,
     track: row.track ?? null,
+    musicStyle: MUSIC_STYLES.includes(row.music_style) ? row.music_style : "card",
+    textOverlay: row.text_overlay ?? null,
     mine: row.user_id === viewerId,
     viewCount,
     createdAt: row.created_at.toISOString(),
@@ -341,7 +356,7 @@ async function viewCountsFor(storyIds) {
   return map;
 }
 
-export async function createStory(userId, { mediaBase64, caption, stickers, music, track }) {
+export async function createStory(userId, { mediaBase64, caption, stickers, music, track, musicStyle, textOverlay }) {
   const saved = saveMedia(mediaBase64);
   const cleanStickers = Array.isArray(stickers)
     ? stickers
@@ -359,8 +374,8 @@ export async function createStory(userId, { mediaBase64, caption, stickers, musi
     ? String(music).trim().slice(0, 100)
     : null;
   const { rows } = await query(
-    `INSERT INTO stories (id, user_id, media_url, media_type, caption, stickers, music, track)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    `INSERT INTO stories (id, user_id, media_url, media_type, caption, stickers, music, track, music_style, text_overlay)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
     [
       randomUUID(),
       userId,
@@ -370,6 +385,8 @@ export async function createStory(userId, { mediaBase64, caption, stickers, musi
       JSON.stringify(cleanStickers),
       musicText,
       track ? JSON.stringify(track) : null,
+      MUSIC_STYLES.includes(musicStyle) ? musicStyle : "card",
+      textOverlay ? JSON.stringify(cleanTextOverlay(textOverlay)) : null,
     ]
   );
   return storyRow(rows[0], userId);

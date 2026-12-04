@@ -219,7 +219,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/stories",
     auth,
     wrap(async (req, res) => {
-      const { mediaBase64, caption, stickers, music, track } = req.body ?? {};
+      const { mediaBase64, caption, stickers, music, track, musicStyle, textOverlay } = req.body ?? {};
       res.status(201).json({
         story: await social.createStory(req.user.id, {
           mediaBase64,
@@ -227,6 +227,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
           stickers,
           music,
           track: cleanTrack(track),
+          musicStyle,
+          textOverlay,
         }),
       });
     })

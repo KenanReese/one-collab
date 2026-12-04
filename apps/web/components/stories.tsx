@@ -5,10 +5,13 @@ import {
   absUrl,
   api,
   fileToBase64,
+  type MusicStyle,
   type Story,
   type StoryGroup,
   type StorySticker,
   type StoryViewerEntry,
+  type TextOverlay,
+  type TextStyleKey,
   type Track,
   type User,
 } from "@/lib/api";
@@ -17,6 +20,25 @@ import { UserAvatar } from "./app-shell";
 const EMOJIS = ["🔥", "❤️", "🎉", "😂", "🎤", "🎧", "💯", "👀", "✨", "🙌", "📸", "💸"];
 const IMAGE_MS = 5000;
 const VIDEO_MS = 15000;
+
+/** Shared text style presets — keys match the API + mobile app. */
+const TEXT_STYLE_CLASSES: Record<TextStyleKey, { label: string; className: string }> = {
+  classic: { label: "Classic", className: "text-white text-2xl font-extrabold [text-shadow:0_2px_6px_rgba(0,0,0,0.9)]" },
+  bar: { label: "Bar", className: "bg-white text-zinc-950 text-xl font-black px-3 py-1 rounded-lg" },
+  accent: { label: "Mint", className: "bg-emerald-400 text-zinc-950 text-xl font-black px-3 py-1 rounded-lg" },
+  neon: { label: "Neon", className: "text-emerald-300 text-2xl font-black [text-shadow:0_0_14px_#34d399]" },
+  mono: { label: "Type", className: "bg-black/60 text-white font-mono text-xl font-bold px-3 py-1 rounded-lg" },
+  serif: { label: "Serif", className: "text-white italic font-serif text-2xl font-bold [text-shadow:0_2px_6px_rgba(0,0,0,0.9)]" },
+};
+
+function StyledText({ overlay, small = false }: { overlay: TextOverlay; small?: boolean }) {
+  const def = TEXT_STYLE_CLASSES[overlay.style] ?? TEXT_STYLE_CLASSES.classic;
+  return (
+    <span className={`inline-block max-w-[85%] whitespace-pre-wrap ${def.className} ${small ? "scale-75" : ""}`}>
+      {overlay.text}
+    </span>
+  );
+}
 
 /** Search the music library (30s previews) and pick a track. */
 function MusicPicker({
@@ -227,14 +249,18 @@ function StoryComposer({
   const [stickers, setStickers] = useState<StorySticker[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dragText, setDragText] = useState(false);
   const [caption, setCaption] = useState("");
   const [track, setTrack] = useState<Track | null>(null);
+  const [musicStyle, setMusicStyle] = useState<MusicStyle>("card");
   const [musicOpen, setMusicOpen] = useState(false);
+  const [textOverlay, setTextOverlay] = useState<TextOverlay | null>(null);
+  const [textEditor, setTextEditor] = useState<{ draft: string; style: TextStyleKey } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function place(e: React.MouseEvent<HTMLDivElement>) {
-    if (!selected || dragIdx !== null) return;
+    if (!selected || dragIdx !== null || dragText) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
@@ -242,18 +268,21 @@ function StoryComposer({
   }
 
   function dragMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (dragIdx === null) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0.03), 0.97);
-    const y = Math.min(Math.max((e.clientY - rect.top) / rect.height, 0.03), 0.97);
-    setStickers((prev) => prev.map((s, i) => (i === dragIdx ? { ...s, x, y } : s)));
+    const x = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0.02), 0.95);
+    const y = Math.min(Math.max((e.clientY - rect.top) / rect.height, 0.02), 0.95);
+    if (dragText) {
+      setTextOverlay((prev) => (prev ? { ...prev, x, y } : prev));
+    } else if (dragIdx !== null) {
+      setStickers((prev) => prev.map((s, i) => (i === dragIdx ? { ...s, x, y } : s)));
+    }
   }
 
   async function post() {
     setBusy(true);
     setError(null);
     try {
-      await api.createStory(token, { mediaBase64: media, caption, stickers, track });
+      await api.createStory(token, { mediaBase64: media, caption, stickers, track, musicStyle, textOverlay });
       onPosted();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not post your story.");
@@ -268,8 +297,14 @@ function StoryComposer({
           className="relative aspect-[9/14] w-full cursor-crosshair touch-none overflow-hidden rounded-2xl bg-zinc-900"
           onClick={place}
           onPointerMove={dragMove}
-          onPointerUp={() => setDragIdx(null)}
-          onPointerLeave={() => setDragIdx(null)}
+          onPointerUp={() => {
+            setDragIdx(null);
+            setDragText(false);
+          }}
+          onPointerLeave={() => {
+            setDragIdx(null);
+            setDragText(false);
+          }}
         >
           {isVideo ? (
             <video src={media} className="h-full w-full object-cover" autoPlay loop muted playsInline />
@@ -296,6 +331,24 @@ function StoryComposer({
               {s.emoji}
             </button>
           ))}
+          {textOverlay && (
+            <span
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setDragText(true);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setTextEditor({ draft: textOverlay.text, style: textOverlay.style });
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute cursor-grab select-none active:cursor-grabbing"
+              style={{ left: `${textOverlay.x * 100}%`, top: `${textOverlay.y * 100}%` }}
+              title="Drag to move · double-click to edit"
+            >
+              <StyledText overlay={textOverlay} />
+            </span>
+          )}
           {selected && (
             <p className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/60 px-3 py-1 text-xs text-white">
               Click to place {selected} · drag to move · double-click to remove
@@ -323,19 +376,45 @@ function StoryComposer({
           placeholder="Add a caption…"
           className="mt-2 w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
         />
+        <button
+          onClick={() =>
+            setTextEditor({ draft: textOverlay?.text ?? "", style: textOverlay?.style ?? "classic" })
+          }
+          className="mt-2 w-full rounded-xl border border-dashed border-white/15 bg-zinc-900 py-2.5 text-sm text-zinc-300 hover:border-white/30"
+        >
+          Aa {textOverlay ? "Edit text" : "Add text"}
+        </button>
         {track ? (
-          <div className="mt-2 flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-zinc-900 px-3 py-2">
-            {track.artworkUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={track.artworkUrl} alt="" className="h-8 w-8 rounded-md object-cover" />
-            )}
-            <span className="min-w-0 flex-1 truncate text-sm text-white">
-              🎵 {track.title} · {track.artist}
-            </span>
-            <button onClick={() => setTrack(null)} className="px-1 text-red-300">
-              ✕
-            </button>
-          </div>
+          <>
+            <div className="mt-2 flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-zinc-900 px-3 py-2">
+              {track.artworkUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={track.artworkUrl} alt="" className="h-8 w-8 rounded-md object-cover" />
+              )}
+              <span className="min-w-0 flex-1 truncate text-sm text-white">
+                🎵 {track.title} · {track.artist}
+              </span>
+              <button onClick={() => setTrack(null)} className="px-1 text-red-300">
+                ✕
+              </button>
+            </div>
+            <div className="mt-2 flex items-center gap-2 text-xs text-zinc-500">
+              Show music as
+              {(["card", "pill", "hidden"] as const).map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setMusicStyle(s)}
+                  className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                    musicStyle === s
+                      ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                      : "border-white/15 text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {s === "card" ? "Card" : s === "pill" ? "Small" : "Hidden"}
+                </button>
+              ))}
+            </div>
+          </>
         ) : (
           <button
             onClick={() => setMusicOpen(true)}
@@ -367,6 +446,70 @@ function StoryComposer({
             setMusicOpen(false);
           }}
         />
+      )}
+      {textEditor && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4" onClick={() => setTextEditor(null)}>
+          <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-4 grid min-h-28 place-items-center rounded-2xl border border-white/10 bg-zinc-950 p-6">
+              <StyledText overlay={{ text: textEditor.draft || "Your text", style: textEditor.style, x: 0, y: 0 }} />
+            </div>
+            <textarea
+              autoFocus
+              rows={2}
+              value={textEditor.draft}
+              onChange={(e) => setTextEditor({ ...textEditor, draft: e.target.value })}
+              placeholder="Type something…"
+              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+            />
+            <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+              {(Object.keys(TEXT_STYLE_CLASSES) as TextStyleKey[]).map((key) => (
+                <button
+                  key={key}
+                  onClick={() => setTextEditor({ ...textEditor, style: key })}
+                  className={`flex min-w-[72px] shrink-0 flex-col items-center gap-1 rounded-xl border bg-zinc-950 px-2 py-2 ${
+                    textEditor.style === key ? "border-emerald-400" : "border-white/10"
+                  }`}
+                >
+                  <StyledText overlay={{ text: "Aa", style: key, x: 0, y: 0 }} small />
+                  <span className="text-[10px] text-zinc-500">{TEXT_STYLE_CLASSES[key].label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => {
+                  const text = textEditor.draft.trim();
+                  setTextOverlay(
+                    text
+                      ? { text, style: textEditor.style, x: textOverlay?.x ?? 0.1, y: textOverlay?.y ?? 0.4 }
+                      : null
+                  );
+                  setTextEditor(null);
+                }}
+                className="flex-1 rounded-xl bg-emerald-400 py-2.5 font-bold text-zinc-950 hover:bg-emerald-300"
+              >
+                Done
+              </button>
+              {textOverlay && (
+                <button
+                  onClick={() => {
+                    setTextOverlay(null);
+                    setTextEditor(null);
+                  }}
+                  className="rounded-xl border border-red-400/40 px-5 py-2.5 text-red-300 hover:bg-red-400/10"
+                >
+                  Remove
+                </button>
+              )}
+              <button
+                onClick={() => setTextEditor(null)}
+                className="rounded-xl border border-white/15 px-5 py-2.5 text-zinc-300 hover:bg-white/5"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -480,6 +623,15 @@ function StoryViewer({
           <audio key={`audio-${story.id}`} src={story.track.previewUrl} autoPlay loop />
         )}
 
+        {story.textOverlay && (
+          <span
+            className="absolute"
+            style={{ left: `${story.textOverlay.x * 100}%`, top: `${story.textOverlay.y * 100}%` }}
+          >
+            <StyledText overlay={story.textOverlay} />
+          </span>
+        )}
+
         {story.stickers.map((st, i) => (
           <span
             key={i}
@@ -513,14 +665,27 @@ function StoryViewer({
 
         {/* footer */}
         <div className="absolute bottom-5 left-4 right-4 space-y-2">
-          {story.music && (
-            <span className="inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-1.5 text-sm text-white">
-              {story.track?.artworkUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={story.track.artworkUrl} alt="" className="h-5 w-5 rounded object-cover" />
-              )}
-              🎵 {story.music}
-            </span>
+          {story.music && story.musicStyle !== "hidden" && (
+            story.musicStyle === "card" ? (
+              <span className="flex w-fit max-w-[75%] items-center gap-2.5 rounded-xl bg-black/70 p-2.5 pr-4">
+                {story.track?.artworkUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={story.track.artworkUrl} alt="" className="h-10 w-10 rounded-lg object-cover" />
+                )}
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-bold text-white">
+                    {story.track?.title ?? story.music}
+                  </span>
+                  <span className="block truncate text-xs text-white/70">
+                    🎵 {story.track?.artist ?? "Now playing"}
+                  </span>
+                </span>
+              </span>
+            ) : (
+              <span className="inline-block max-w-[60%] truncate rounded-full bg-black/60 px-3 py-1 text-xs text-white">
+                🎵 {story.track?.title ?? story.music}
+              </span>
+            )
           )}
           {!!story.caption && (
             <p className="rounded-xl bg-black/60 px-3 py-2 text-sm text-white">{story.caption}</p>
