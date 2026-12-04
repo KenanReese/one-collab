@@ -6,7 +6,6 @@ import {
   Image,
   KeyboardAvoidingView,
   Modal,
-  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -27,142 +26,22 @@ import {
   type StoryGroup,
   type StorySticker,
   type StoryViewer as ViewerEntry,
-  type TextOverlay,
+  type TextLayer,
   type TextStyleKey,
   type Track,
   type PublicUser,
 } from "../api";
 import { Avatar, Button, ErrorBanner } from "../components";
+import {
+  OVERLAY_EMOJIS as EMOJIS,
+  DraggableSticker,
+  TextEditorModal,
+  TextLayerView,
+  TransformableText,
+} from "../overlays";
 import { colors } from "../theme";
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
-const EMOJIS = ["🔥", "❤️", "🎉", "😂", "🎤", "🎧", "💯", "👀", "✨", "🙌", "📸", "💃", "🕺", "🎟️", "💸", "⭐"];
-
-/** Shared text style presets — keys match the API + web. */
-export const TEXT_STYLE_DEFS: Record<
-  TextStyleKey,
-  { label: string; container: object; text: object }
-> = {
-  classic: {
-    label: "Classic",
-    container: {},
-    text: {
-      color: "#fff",
-      fontSize: 26,
-      fontWeight: "800",
-      textShadowColor: "rgba(0,0,0,0.9)",
-      textShadowOffset: { height: 2, width: 0 },
-      textShadowRadius: 6,
-    },
-  },
-  bar: {
-    label: "Bar",
-    container: { backgroundColor: "#fff", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
-    text: { color: "#09090b", fontSize: 24, fontWeight: "900" },
-  },
-  accent: {
-    label: "Mint",
-    container: { backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
-    text: { color: "#09090b", fontSize: 24, fontWeight: "900" },
-  },
-  neon: {
-    label: "Neon",
-    container: {},
-    text: {
-      color: colors.accent,
-      fontSize: 28,
-      fontWeight: "900",
-      textShadowColor: colors.accent,
-      textShadowOffset: { height: 0, width: 0 },
-      textShadowRadius: 14,
-    },
-  },
-  mono: {
-    label: "Type",
-    container: { backgroundColor: "rgba(0,0,0,0.65)", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
-    text: {
-      color: "#fff",
-      fontFamily: Platform.select({ android: "monospace", ios: "Courier" }),
-      fontSize: 22,
-      fontWeight: "700",
-    },
-  },
-  serif: {
-    label: "Serif",
-    container: {},
-    text: {
-      color: "#fff",
-      fontFamily: Platform.select({ android: "serif", ios: "Georgia" }),
-      fontSize: 26,
-      fontStyle: "italic",
-      fontWeight: "700",
-      textShadowColor: "rgba(0,0,0,0.9)",
-      textShadowOffset: { height: 2, width: 0 },
-      textShadowRadius: 6,
-    },
-  },
-};
-
-export function StyledText({ overlay, scale = 1 }: { overlay: TextOverlay; scale?: number }) {
-  const def = TEXT_STYLE_DEFS[overlay.style] ?? TEXT_STYLE_DEFS.classic;
-  const textStyle = { ...(def.text as { fontSize?: number }) };
-  if (textStyle.fontSize) textStyle.fontSize = textStyle.fontSize * scale;
-  return (
-    <View style={[def.container, { maxWidth: SCREEN_W * 0.85 }]}>
-      <Text style={textStyle as object}>{overlay.text}</Text>
-    </View>
-  );
-}
-
-/** Draggable, tappable text overlay for the composer. */
-function DraggableText({
-  overlay,
-  containerW,
-  containerH,
-  onMove,
-  onTap,
-}: {
-  overlay: TextOverlay;
-  containerW: number;
-  containerH: number;
-  onMove: (x: number, y: number) => void;
-  onTap: () => void;
-}) {
-  const moveRef = useRef(onMove);
-  moveRef.current = onMove;
-  const tapRef = useRef(onTap);
-  tapRef.current = onTap;
-  const moved = useRef(false);
-
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        moved.current = false;
-      },
-      onPanResponderMove: (e, g) => {
-        if (Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6) moved.current = true;
-        const { pageX, pageY } = e.nativeEvent;
-        moveRef.current(
-          Math.min(Math.max(pageX / containerW - 0.1, 0), 0.9),
-          Math.min(Math.max(pageY / containerH - 0.03, 0), 0.92)
-        );
-      },
-      onPanResponderRelease: () => {
-        if (!moved.current) tapRef.current();
-      },
-    })
-  ).current;
-
-  return (
-    <View
-      {...pan.panHandlers}
-      style={{ left: `${overlay.x * 100}%`, position: "absolute", top: `${overlay.y * 100}%` }}
-    >
-      <StyledText overlay={overlay} />
-    </View>
-  );
-}
 
 // Let story music play even when the iOS silent switch is on.
 setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
@@ -418,64 +297,6 @@ export function StoriesRow({
   );
 }
 
-/** A placed emoji you can drag around the canvas; long-press to remove. */
-function DraggableSticker({
-  sticker,
-  containerW,
-  containerH,
-  onMove,
-  onRemove,
-}: {
-  sticker: StorySticker;
-  containerW: number;
-  containerH: number;
-  onMove: (x: number, y: number) => void;
-  onRemove: () => void;
-}) {
-  const moveRef = useRef(onMove);
-  moveRef.current = onMove;
-  const removeRef = useRef(onRemove);
-  removeRef.current = onRemove;
-  const grantAt = useRef(0);
-  const moved = useRef(false);
-
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        grantAt.current = Date.now();
-        moved.current = false;
-      },
-      onPanResponderMove: (e, g) => {
-        if (Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6) moved.current = true;
-        const { pageX, pageY } = e.nativeEvent;
-        moveRef.current(
-          Math.min(Math.max(pageX / containerW, 0.03), 0.97),
-          Math.min(Math.max(pageY / containerH, 0.03), 0.97)
-        );
-      },
-      onPanResponderRelease: () => {
-        // Long-press without dragging removes the sticker.
-        if (!moved.current && Date.now() - grantAt.current > 450) removeRef.current();
-      },
-    })
-  ).current;
-
-  return (
-    <View
-      {...pan.panHandlers}
-      style={{
-        left: `${sticker.x * 100}%`,
-        position: "absolute",
-        top: `${sticker.y * 100}%`,
-        transform: [{ translateX: -22 }, { translateY: -22 }],
-      }}
-    >
-      <Text style={{ fontSize: 42 }}>{sticker.emoji}</Text>
-    </View>
-  );
-}
-
 // ---------- composer ----------
 
 function StoryComposer({
@@ -495,8 +316,8 @@ function StoryComposer({
   const [track, setTrack] = useState<Track | null>(null);
   const [musicStyle, setMusicStyle] = useState<MusicStyle>("card");
   const [musicOpen, setMusicOpen] = useState(false);
-  const [textOverlay, setTextOverlay] = useState<TextOverlay | null>(null);
-  const [textEditor, setTextEditor] = useState<{ draft: string; style: TextStyleKey } | null>(null);
+  const [textLayers, setTextLayers] = useState<TextLayer[]>([]);
+  const [editingText, setEditingText] = useState<number | "new" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -523,7 +344,7 @@ function StoryComposer({
         stickers,
         track,
         musicStyle,
-        textOverlay,
+        textLayers,
       });
       onPosted();
     } catch (err) {
@@ -553,15 +374,18 @@ function StoryComposer({
               onRemove={() => setStickers((prev) => prev.filter((_, j) => j !== i))}
             />
           ))}
-          {textOverlay && (
-            <DraggableText
-              overlay={textOverlay}
+          {textLayers.map((layer, i) => (
+            <TransformableText
+              key={i}
+              layer={layer}
               containerW={SCREEN_W}
               containerH={SCREEN_H * 0.62}
-              onMove={(x, y) => setTextOverlay((prev) => (prev ? { ...prev, x, y } : prev))}
-              onTap={() => setTextEditor({ draft: textOverlay.text, style: textOverlay.style })}
+              onChange={(patch) =>
+                setTextLayers((prev) => prev.map((l, j) => (j === i ? { ...l, ...patch } : l)))
+              }
+              onTap={() => setEditingText(i)}
             />
-          )}
+          ))}
           {selectedEmoji && (
             <View style={styles.placeHint}>
               <Text style={{ color: colors.text, fontSize: 12 }}>
@@ -592,12 +416,10 @@ function StoryComposer({
           />
           <Pressable
             style={styles.addMusicBtn}
-            onPress={() =>
-              setTextEditor({ draft: textOverlay?.text ?? "", style: textOverlay?.style ?? "classic" })
-            }
+            onPress={() => setEditingText("new")}
           >
             <Text style={{ color: colors.text, fontSize: 14 }}>
-              {textOverlay ? "Aa Edit text" : "Aa Add text"}
+              Aa Add text{textLayers.length > 0 ? ` (${textLayers.length})` : ""}
             </Text>
           </Pressable>
           {track ? (
@@ -656,71 +478,37 @@ function StoryComposer({
           }}
         />
       )}
-      {textEditor && (
-        <Modal visible transparent animationType="fade" onRequestClose={() => setTextEditor(null)}>
-          <View style={styles.textEditorBackdrop}>
-            <View style={styles.textEditorPreview}>
-              <StyledText overlay={{ text: textEditor.draft || "Your text", style: textEditor.style, x: 0, y: 0 }} />
-            </View>
-            <View style={styles.pickerSheet}>
-              <TextInput
-                style={styles.composeInput}
-                placeholder="Type something…"
-                placeholderTextColor={colors.muted}
-                autoFocus
-                multiline
-                value={textEditor.draft}
-                onChangeText={(draft) => setTextEditor({ ...textEditor, draft })}
-              />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {(Object.keys(TEXT_STYLE_DEFS) as TextStyleKey[]).map((key) => (
-                  <Pressable
-                    key={key}
-                    style={[styles.fontChip, textEditor.style === key && { borderColor: colors.accent, borderWidth: 2 }]}
-                    onPress={() => setTextEditor({ ...textEditor, style: key })}
-                  >
-                    <StyledText overlay={{ text: "Aa", style: key, x: 0, y: 0 }} scale={0.72} />
-                    <Text style={{ color: colors.muted, fontSize: 10, marginTop: 2 }}>
-                      {TEXT_STYLE_DEFS[key].label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-              <View style={{ flexDirection: "row", gap: 10 }}>
-                <View style={{ flex: 1 }}>
-                  <Button
-                    title="Done"
-                    onPress={() => {
-                      const text = textEditor.draft.trim();
-                      if (text) {
-                        setTextOverlay({
-                          text,
-                          style: textEditor.style,
-                          x: textOverlay?.x ?? 0.1,
-                          y: textOverlay?.y ?? 0.4,
-                        });
-                      } else {
-                        setTextOverlay(null);
-                      }
-                      setTextEditor(null);
-                    }}
-                  />
-                </View>
-                {textOverlay && (
-                  <Button
-                    title="Remove"
-                    variant="danger"
-                    onPress={() => {
-                      setTextOverlay(null);
-                      setTextEditor(null);
-                    }}
-                  />
-                )}
-                <Button title="Cancel" onPress={() => setTextEditor(null)} variant="secondary" />
-              </View>
-            </View>
-          </View>
-        </Modal>
+      {editingText !== null && (
+        <TextEditorModal
+          initial={
+            editingText === "new"
+              ? { draft: "", style: "classic" }
+              : { draft: textLayers[editingText].text, style: textLayers[editingText].style }
+          }
+          canRemove={editingText !== "new"}
+          onClose={() => setEditingText(null)}
+          onRemove={() => {
+            if (editingText !== "new") {
+              setTextLayers((prev) => prev.filter((_, i) => i !== editingText));
+            }
+            setEditingText(null);
+          }}
+          onDone={(text, style) => {
+            if (!text) {
+              if (editingText !== "new") {
+                setTextLayers((prev) => prev.filter((_, i) => i !== editingText));
+              }
+            } else if (editingText === "new") {
+              setTextLayers((prev) => [
+                ...prev.slice(-7),
+                { text, style, x: 0.1, y: 0.3 + prev.length * 0.08, scale: 1, rotate: 0 },
+              ]);
+            } else {
+              setTextLayers((prev) => prev.map((l, i) => (i === editingText ? { ...l, text, style } : l)));
+            }
+            setEditingText(null);
+          }}
+        />
       )}
     </Modal>
   );
@@ -871,17 +659,9 @@ export function StoryViewer({
           <StoryAudio key={`audio-${story.id}`} url={story.track.previewUrl} paused={paused || viewersOpen} />
         )}
 
-        {story.textOverlay && (
-          <View
-            style={{
-              left: `${story.textOverlay.x * 100}%`,
-              position: "absolute",
-              top: `${story.textOverlay.y * 100}%`,
-            }}
-          >
-            <StyledText overlay={story.textOverlay} />
-          </View>
-        )}
+        {story.textLayers.map((layer, i) => (
+          <TextLayerView key={i} layer={layer} maxWidth={SCREEN_W * 0.85} />
+        ))}
 
         {story.stickers.map((st, i) => (
           <Text

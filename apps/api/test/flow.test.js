@@ -694,7 +694,10 @@ test("stories: post with stickers and music, grouped feed, owner delete", async 
         previewUrl: "https://audio.example.com/preview.m4a",
       },
       musicStyle: "pill",
-      textOverlay: { text: "Tour starts tonight", style: "neon", x: 0.2, y: 0.3 },
+      textLayers: [
+        { text: "Tour starts tonight", style: "neon", x: 0.2, y: 0.3, scale: 2, rotate: -15 },
+        { text: "Link in bio", style: "bar", x: 0.5, y: 0.8, scale: 99, rotate: 999 },
+      ],
     },
   });
   assert.equal(created.status, 201);
@@ -703,18 +706,42 @@ test("stories: post with stickers and music, grouped feed, owner delete", async 
   assert.equal(created.body.story.music, "Levels · Avicii");
   assert.equal(created.body.story.track.previewUrl, "https://audio.example.com/preview.m4a");
   assert.equal(created.body.story.musicStyle, "pill");
-  assert.equal(created.body.story.textOverlay.text, "Tour starts tonight");
-  assert.equal(created.body.story.textOverlay.style, "neon");
+  assert.equal(created.body.story.textLayers.length, 2);
+  assert.equal(created.body.story.textLayers[0].style, "neon");
+  assert.equal(created.body.story.textLayers[0].scale, 2);
+  assert.equal(created.body.story.textLayers[0].rotate, -15);
+  // Out-of-range transforms are clamped.
+  assert.equal(created.body.story.textLayers[1].scale, 4);
+  assert.equal(created.body.story.textLayers[1].rotate, 180);
 
   // Unknown styles fall back safely.
   const fallback = await api("/api/stories", {
     method: "POST",
     token: a.body.token,
-    body: { mediaBase64: png, musicStyle: "banner", textOverlay: { text: "hi", style: "comic-sans" } },
+    body: { mediaBase64: png, musicStyle: "banner", textLayers: [{ text: "hi", style: "comic-sans" }] },
   });
   assert.equal(fallback.body.story.musicStyle, "card");
-  assert.equal(fallback.body.story.textOverlay.style, "classic");
+  assert.equal(fallback.body.story.textLayers[0].style, "classic");
   await api(`/api/stories/${fallback.body.story.id}`, { method: "DELETE", token: a.body.token });
+
+  // Posts carry the same creative overlays.
+  const overlayPost = await api("/api/posts", {
+    method: "POST",
+    token: a.body.token,
+    body: {
+      imageBase64: png,
+      caption: "flyer",
+      stickers: [{ emoji: "🔥", x: 0.1, y: 0.1 }],
+      textLayers: [{ text: "SOLD OUT", style: "accent", x: 0.3, y: 0.5, scale: 1.5, rotate: 10 }],
+    },
+  });
+  assert.equal(overlayPost.status, 201);
+  assert.equal(overlayPost.body.post.overlays.stickers.length, 1);
+  assert.equal(overlayPost.body.post.overlays.texts[0].text, "SOLD OUT");
+  const feedCheck = await api("/api/feed", { token: b.body.token });
+  const found = feedCheck.body.posts.find((p) => p.caption === "flyer");
+  assert.equal(found.overlays.texts[0].rotate, 10);
+  await api(`/api/posts/${overlayPost.body.post.id}`, { method: "DELETE", token: a.body.token });
 
   // Insecure preview URLs are stripped.
   const badTrack = await api("/api/stories", {

@@ -1,8 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { absUrl, api, fileToBase64, money, type Profile } from "@/lib/api";
+import { absUrl, api, fileToBase64, money, type Profile, type StorySticker, type TextLayer } from "@/lib/api";
 import { AppShell, ErrorNote, Spinner, UserAvatar, useAuth } from "@/components/app-shell";
+import {
+  OVERLAY_EMOJIS,
+  OverlayCanvasEditor,
+  TextEditorDialog,
+} from "@/components/overlay-tools";
 
 export default function MyProfilePage() {
   const { user, token, loading, refresh: refreshMe } = useAuth();
@@ -12,6 +17,10 @@ export default function MyProfilePage() {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newPost, setNewPost] = useState<{ image: string; caption: string } | null>(null);
+  const [postStickers, setPostStickers] = useState<StorySticker[]>([]);
+  const [postTexts, setPostTexts] = useState<TextLayer[]>([]);
+  const [selectedEmoji, setSelectedEmoji] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState<number | "new" | null>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
   const postInput = useRef<HTMLInputElement>(null);
 
@@ -61,8 +70,16 @@ export default function MyProfilePage() {
     if (!token || !newPost) return;
     setBusy(true);
     try {
-      await api.createPost(token, { imageBase64: newPost.image, caption: newPost.caption });
+      await api.createPost(token, {
+        imageBase64: newPost.image,
+        caption: newPost.caption,
+        stickers: postStickers,
+        textLayers: postTexts,
+      });
       setNewPost(null);
+      setPostStickers([]);
+      setPostTexts([]);
+      setSelectedEmoji(null);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not share the post.");
@@ -196,17 +213,46 @@ export default function MyProfilePage() {
           )}
 
           {newPost && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6">
+            <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 p-6">
               <div className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900 p-6">
                 <h3 className="mb-4 text-lg font-bold text-white">New post</h3>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={newPost.image} alt="Preview" className="aspect-square w-full rounded-xl object-cover" />
+                <OverlayCanvasEditor
+                  aspectClass="aspect-square"
+                  stickers={postStickers}
+                  setStickers={setPostStickers}
+                  texts={postTexts}
+                  setTexts={setPostTexts}
+                  selectedEmoji={selectedEmoji}
+                  onEditText={(i) => setEditingText(i)}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={newPost.image} alt="Preview" className="h-full w-full object-cover" />
+                </OverlayCanvasEditor>
+                <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
+                  {OVERLAY_EMOJIS.map((e) => (
+                    <button
+                      key={e}
+                      onClick={() => setSelectedEmoji(selectedEmoji === e ? null : e)}
+                      className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg border text-lg ${
+                        selectedEmoji === e ? "border-emerald-400 bg-emerald-400/15" : "border-white/10 bg-zinc-950"
+                      }`}
+                    >
+                      {e}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => setEditingText("new")}
+                  className="mt-2 w-full rounded-xl border border-dashed border-white/15 bg-zinc-950 py-2 text-sm text-zinc-300 hover:border-white/30"
+                >
+                  Aa Add text{postTexts.length > 0 ? ` (${postTexts.length})` : ""}
+                </button>
                 <textarea
                   value={newPost.caption}
                   onChange={(e) => setNewPost({ ...newPost, caption: e.target.value })}
                   rows={2}
                   placeholder="Write a caption…"
-                  className="mt-4 w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-3 text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+                  className="mt-3 w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-3 text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
                 />
                 <div className="mt-4 flex gap-3">
                   <button
@@ -217,7 +263,12 @@ export default function MyProfilePage() {
                     {busy ? "Sharing…" : "Share"}
                   </button>
                   <button
-                    onClick={() => setNewPost(null)}
+                    onClick={() => {
+                      setNewPost(null);
+                      setPostStickers([]);
+                      setPostTexts([]);
+                      setSelectedEmoji(null);
+                    }}
                     className="rounded-xl border border-white/15 px-6 py-2.5 text-zinc-300 transition hover:bg-white/5"
                   >
                     Cancel
@@ -225,6 +276,35 @@ export default function MyProfilePage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {editingText !== null && (
+            <TextEditorDialog
+              initial={
+                editingText === "new"
+                  ? { draft: "", style: "classic" }
+                  : { draft: postTexts[editingText].text, style: postTexts[editingText].style }
+              }
+              canRemove={editingText !== "new"}
+              onClose={() => setEditingText(null)}
+              onRemove={() => {
+                if (editingText !== "new") setPostTexts((prev) => prev.filter((_, i) => i !== editingText));
+                setEditingText(null);
+              }}
+              onDone={(text, style) => {
+                if (!text) {
+                  if (editingText !== "new") setPostTexts((prev) => prev.filter((_, i) => i !== editingText));
+                } else if (editingText === "new") {
+                  setPostTexts((prev) => [
+                    ...prev.slice(-7),
+                    { text, style, x: 0.1, y: 0.3 + prev.length * 0.08, scale: 1, rotate: 0 },
+                  ]);
+                } else {
+                  setPostTexts((prev) => prev.map((l, i) => (i === editingText ? { ...l, text, style } : l)));
+                }
+                setEditingText(null);
+              }}
+            />
           )}
         </div>
       )}

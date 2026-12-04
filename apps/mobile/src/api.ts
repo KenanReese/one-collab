@@ -51,6 +51,7 @@ export type Post = {
   id: string;
   imageUrl: string;
   caption: string;
+  overlays: PostOverlays;
   createdAt: string;
   isMine: boolean;
   isFollowing?: boolean;
@@ -139,7 +140,9 @@ export type MusicStyle = "card" | "pill" | "hidden";
 
 export type TextStyleKey = "classic" | "bar" | "accent" | "neon" | "mono" | "serif";
 
-export type TextOverlay = { text: string; style: TextStyleKey; x: number; y: number };
+export type TextLayer = { text: string; style: TextStyleKey; x: number; y: number; scale: number; rotate: number };
+
+export type PostOverlays = { stickers: StorySticker[]; texts: TextLayer[] } | null;
 
 export type Track = {
   id: string;
@@ -159,7 +162,7 @@ export type Story = {
   music: string | null;
   track: Track | null;
   musicStyle: MusicStyle;
-  textOverlay: TextOverlay | null;
+  textLayers: TextLayer[];
   mine: boolean;
   viewCount: number;
   createdAt: string;
@@ -336,8 +339,10 @@ export const api = {
       token,
       body: { token: qrToken },
     }),
-  createPost: (token: string, body: { imageBase64: string; caption?: string }) =>
-    request<{ post: Post }>("/api/posts", { method: "POST", token, body }),
+  createPost: (
+    token: string,
+    body: { imageBase64: string; caption?: string; stickers?: StorySticker[]; textLayers?: TextLayer[] }
+  ) => request<{ post: Post }>("/api/posts", { method: "POST", token, body }),
   deletePost: (token: string, id: string) =>
     request<{ ok: boolean }>(`/api/posts/${id}`, { method: "DELETE", token }),
   profile: (token: string, userId: string) => request<Profile>(`/api/profiles/${userId}`, { token }),
@@ -355,7 +360,7 @@ export const api = {
       music?: string;
       track?: Track | null;
       musicStyle?: MusicStyle;
-      textOverlay?: TextOverlay | null;
+      textLayers?: TextLayer[];
     }
   ) => request<{ story: Story }>("/api/stories", { method: "POST", token, body }),
   searchMusic: (token: string, q: string) =>

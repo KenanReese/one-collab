@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { absUrl, api, type Comment, type Post, type ReactionKind } from "@/lib/api";
 import { UserAvatar } from "./app-shell";
+import { OverlaysView } from "./overlay-tools";
 
 const REACTIONS: { kind: ReactionKind; emoji: string }[] = [
   { kind: "like", emoji: "👍" },
@@ -87,8 +88,11 @@ export function PostCard({
           </button>
         )}
       </div>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={absUrl(post.imageUrl) ?? ""} alt={post.caption || "Post"} className="aspect-square w-full object-cover" />
+      <div className="relative">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={absUrl(post.imageUrl) ?? ""} alt={post.caption || "Post"} className="aspect-square w-full object-cover" />
+        <OverlaysView stickers={post.overlays?.stickers} texts={post.overlays?.texts} />
+      </div>
       <div className="space-y-2 px-4 py-3">
         <div className="flex gap-2">
           {REACTIONS.map(({ kind, emoji }) => (

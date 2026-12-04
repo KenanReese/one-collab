@@ -10,35 +10,21 @@ import {
   type StoryGroup,
   type StorySticker,
   type StoryViewerEntry,
-  type TextOverlay,
+  type TextLayer,
   type TextStyleKey,
   type Track,
   type User,
 } from "@/lib/api";
 import { UserAvatar } from "./app-shell";
+import {
+  OVERLAY_EMOJIS as EMOJIS,
+  OverlayCanvasEditor,
+  OverlaysView,
+  TextEditorDialog,
+} from "./overlay-tools";
 
-const EMOJIS = ["🔥", "❤️", "🎉", "😂", "🎤", "🎧", "💯", "👀", "✨", "🙌", "📸", "💸"];
 const IMAGE_MS = 5000;
 const VIDEO_MS = 15000;
-
-/** Shared text style presets — keys match the API + mobile app. */
-const TEXT_STYLE_CLASSES: Record<TextStyleKey, { label: string; className: string }> = {
-  classic: { label: "Classic", className: "text-white text-2xl font-extrabold [text-shadow:0_2px_6px_rgba(0,0,0,0.9)]" },
-  bar: { label: "Bar", className: "bg-white text-zinc-950 text-xl font-black px-3 py-1 rounded-lg" },
-  accent: { label: "Mint", className: "bg-emerald-400 text-zinc-950 text-xl font-black px-3 py-1 rounded-lg" },
-  neon: { label: "Neon", className: "text-emerald-300 text-2xl font-black [text-shadow:0_0_14px_#34d399]" },
-  mono: { label: "Type", className: "bg-black/60 text-white font-mono text-xl font-bold px-3 py-1 rounded-lg" },
-  serif: { label: "Serif", className: "text-white italic font-serif text-2xl font-bold [text-shadow:0_2px_6px_rgba(0,0,0,0.9)]" },
-};
-
-function StyledText({ overlay, small = false }: { overlay: TextOverlay; small?: boolean }) {
-  const def = TEXT_STYLE_CLASSES[overlay.style] ?? TEXT_STYLE_CLASSES.classic;
-  return (
-    <span className={`inline-block max-w-[85%] whitespace-pre-wrap ${def.className} ${small ? "scale-75" : ""}`}>
-      {overlay.text}
-    </span>
-  );
-}
 
 /** Search the music library (30s previews) and pick a track. */
 function MusicPicker({
@@ -248,41 +234,20 @@ function StoryComposer({
 }) {
   const [stickers, setStickers] = useState<StorySticker[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
-  const [dragText, setDragText] = useState(false);
   const [caption, setCaption] = useState("");
   const [track, setTrack] = useState<Track | null>(null);
   const [musicStyle, setMusicStyle] = useState<MusicStyle>("card");
   const [musicOpen, setMusicOpen] = useState(false);
-  const [textOverlay, setTextOverlay] = useState<TextOverlay | null>(null);
-  const [textEditor, setTextEditor] = useState<{ draft: string; style: TextStyleKey } | null>(null);
+  const [textLayers, setTextLayers] = useState<TextLayer[]>([]);
+  const [editingText, setEditingText] = useState<number | "new" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  function place(e: React.MouseEvent<HTMLDivElement>) {
-    if (!selected || dragIdx !== null || dragText) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width;
-    const y = (e.clientY - rect.top) / rect.height;
-    setStickers((prev) => [...prev.slice(-19), { emoji: selected, x, y }]);
-  }
-
-  function dragMove(e: React.PointerEvent<HTMLDivElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0.02), 0.95);
-    const y = Math.min(Math.max((e.clientY - rect.top) / rect.height, 0.02), 0.95);
-    if (dragText) {
-      setTextOverlay((prev) => (prev ? { ...prev, x, y } : prev));
-    } else if (dragIdx !== null) {
-      setStickers((prev) => prev.map((s, i) => (i === dragIdx ? { ...s, x, y } : s)));
-    }
-  }
 
   async function post() {
     setBusy(true);
     setError(null);
     try {
-      await api.createStory(token, { mediaBase64: media, caption, stickers, track, musicStyle, textOverlay });
+      await api.createStory(token, { mediaBase64: media, caption, stickers, track, musicStyle, textLayers });
       onPosted();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not post your story.");
@@ -293,18 +258,14 @@ function StoryComposer({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
       <div className="w-full max-w-md">
-        <div
-          className="relative aspect-[9/14] w-full cursor-crosshair touch-none overflow-hidden rounded-2xl bg-zinc-900"
-          onClick={place}
-          onPointerMove={dragMove}
-          onPointerUp={() => {
-            setDragIdx(null);
-            setDragText(false);
-          }}
-          onPointerLeave={() => {
-            setDragIdx(null);
-            setDragText(false);
-          }}
+        <OverlayCanvasEditor
+          aspectClass="aspect-[9/14]"
+          stickers={stickers}
+          setStickers={setStickers}
+          texts={textLayers}
+          setTexts={setTextLayers}
+          selectedEmoji={selected}
+          onEditText={(i) => setEditingText(i)}
         >
           {isVideo ? (
             <video src={media} className="h-full w-full object-cover" autoPlay loop muted playsInline />
@@ -312,49 +273,7 @@ function StoryComposer({
             // eslint-disable-next-line @next/next/no-img-element
             <img src={media} alt="Story preview" className="h-full w-full object-cover" />
           )}
-          {stickers.map((s, i) => (
-            <button
-              key={i}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                setDragIdx(i);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setStickers((prev) => prev.filter((_, j) => j !== i));
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="absolute -translate-x-1/2 -translate-y-1/2 cursor-grab text-4xl active:cursor-grabbing"
-              style={{ left: `${s.x * 100}%`, top: `${s.y * 100}%` }}
-              title="Drag to move · double-click to remove"
-            >
-              {s.emoji}
-            </button>
-          ))}
-          {textOverlay && (
-            <span
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                setDragText(true);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setTextEditor({ draft: textOverlay.text, style: textOverlay.style });
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="absolute cursor-grab select-none active:cursor-grabbing"
-              style={{ left: `${textOverlay.x * 100}%`, top: `${textOverlay.y * 100}%` }}
-              title="Drag to move · double-click to edit"
-            >
-              <StyledText overlay={textOverlay} />
-            </span>
-          )}
-          {selected && (
-            <p className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/60 px-3 py-1 text-xs text-white">
-              Click to place {selected} · drag to move · double-click to remove
-            </p>
-          )}
-        </div>
+        </OverlayCanvasEditor>
 
         <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
           {EMOJIS.map((e) => (
@@ -377,12 +296,10 @@ function StoryComposer({
           className="mt-2 w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
         />
         <button
-          onClick={() =>
-            setTextEditor({ draft: textOverlay?.text ?? "", style: textOverlay?.style ?? "classic" })
-          }
+          onClick={() => setEditingText("new")}
           className="mt-2 w-full rounded-xl border border-dashed border-white/15 bg-zinc-900 py-2.5 text-sm text-zinc-300 hover:border-white/30"
         >
-          Aa {textOverlay ? "Edit text" : "Add text"}
+          Aa Add text{textLayers.length > 0 ? ` (${textLayers.length})` : ""}
         </button>
         {track ? (
           <>
@@ -447,69 +364,33 @@ function StoryComposer({
           }}
         />
       )}
-      {textEditor && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4" onClick={() => setTextEditor(null)}>
-          <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 grid min-h-28 place-items-center rounded-2xl border border-white/10 bg-zinc-950 p-6">
-              <StyledText overlay={{ text: textEditor.draft || "Your text", style: textEditor.style, x: 0, y: 0 }} />
-            </div>
-            <textarea
-              autoFocus
-              rows={2}
-              value={textEditor.draft}
-              onChange={(e) => setTextEditor({ ...textEditor, draft: e.target.value })}
-              placeholder="Type something…"
-              className="w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
-            />
-            <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-              {(Object.keys(TEXT_STYLE_CLASSES) as TextStyleKey[]).map((key) => (
-                <button
-                  key={key}
-                  onClick={() => setTextEditor({ ...textEditor, style: key })}
-                  className={`flex min-w-[72px] shrink-0 flex-col items-center gap-1 rounded-xl border bg-zinc-950 px-2 py-2 ${
-                    textEditor.style === key ? "border-emerald-400" : "border-white/10"
-                  }`}
-                >
-                  <StyledText overlay={{ text: "Aa", style: key, x: 0, y: 0 }} small />
-                  <span className="text-[10px] text-zinc-500">{TEXT_STYLE_CLASSES[key].label}</span>
-                </button>
-              ))}
-            </div>
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => {
-                  const text = textEditor.draft.trim();
-                  setTextOverlay(
-                    text
-                      ? { text, style: textEditor.style, x: textOverlay?.x ?? 0.1, y: textOverlay?.y ?? 0.4 }
-                      : null
-                  );
-                  setTextEditor(null);
-                }}
-                className="flex-1 rounded-xl bg-emerald-400 py-2.5 font-bold text-zinc-950 hover:bg-emerald-300"
-              >
-                Done
-              </button>
-              {textOverlay && (
-                <button
-                  onClick={() => {
-                    setTextOverlay(null);
-                    setTextEditor(null);
-                  }}
-                  className="rounded-xl border border-red-400/40 px-5 py-2.5 text-red-300 hover:bg-red-400/10"
-                >
-                  Remove
-                </button>
-              )}
-              <button
-                onClick={() => setTextEditor(null)}
-                className="rounded-xl border border-white/15 px-5 py-2.5 text-zinc-300 hover:bg-white/5"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+      {editingText !== null && (
+        <TextEditorDialog
+          initial={
+            editingText === "new"
+              ? { draft: "", style: "classic" }
+              : { draft: textLayers[editingText].text, style: textLayers[editingText].style }
+          }
+          canRemove={editingText !== "new"}
+          onClose={() => setEditingText(null)}
+          onRemove={() => {
+            if (editingText !== "new") setTextLayers((prev) => prev.filter((_, i) => i !== editingText));
+            setEditingText(null);
+          }}
+          onDone={(text, style) => {
+            if (!text) {
+              if (editingText !== "new") setTextLayers((prev) => prev.filter((_, i) => i !== editingText));
+            } else if (editingText === "new") {
+              setTextLayers((prev) => [
+                ...prev.slice(-7),
+                { text, style, x: 0.1, y: 0.3 + prev.length * 0.08, scale: 1, rotate: 0 },
+              ]);
+            } else {
+              setTextLayers((prev) => prev.map((l, i) => (i === editingText ? { ...l, text, style } : l)));
+            }
+            setEditingText(null);
+          }}
+        />
       )}
     </div>
   );
@@ -623,24 +504,7 @@ function StoryViewer({
           <audio key={`audio-${story.id}`} src={story.track.previewUrl} autoPlay loop />
         )}
 
-        {story.textOverlay && (
-          <span
-            className="absolute"
-            style={{ left: `${story.textOverlay.x * 100}%`, top: `${story.textOverlay.y * 100}%` }}
-          >
-            <StyledText overlay={story.textOverlay} />
-          </span>
-        )}
-
-        {story.stickers.map((st, i) => (
-          <span
-            key={i}
-            className="absolute -translate-x-1/2 -translate-y-1/2 text-5xl"
-            style={{ left: `${st.x * 100}%`, top: `${st.y * 100}%` }}
-          >
-            {st.emoji}
-          </span>
-        ))}
+        <OverlaysView stickers={story.stickers} texts={story.textLayers} stickerSize="text-5xl" />
 
         {/* progress */}
         <div className="absolute left-3 right-3 top-3 flex gap-1">

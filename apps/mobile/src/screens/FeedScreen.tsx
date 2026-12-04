@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Button, Card, ErrorBanner } from "../components";
 import { TicketQrModal } from "./EventScreens";
 import { StoriesRow } from "./StoryScreens";
+import { TextLayerView } from "../overlays";
 import { colors } from "../theme";
 
 type FeedItem = { key: string; type: "post"; post: Post } | { key: string; type: "event"; event: OCEvent };
@@ -160,7 +161,20 @@ export function FeedScreen({
             </Pressable>
           )}
         </View>
-        <Image source={{ uri: absUrl(item.imageUrl) ?? undefined }} style={styles.image} />
+        <View>
+          <Image source={{ uri: absUrl(item.imageUrl) ?? undefined }} style={styles.image} />
+          {item.overlays?.stickers?.map((st, i) => (
+            <Text
+              key={`s${i}`}
+              style={{ fontSize: 34, left: `${st.x * 100}%`, position: "absolute", top: `${st.y * 100}%` }}
+            >
+              {st.emoji}
+            </Text>
+          ))}
+          {item.overlays?.texts?.map((layer, i) => (
+            <TextLayerView key={`t${i}`} layer={layer} />
+          ))}
+        </View>
 
         <View style={styles.actionRow}>
           {REACTIONS.map(({ kind, emoji }) => (

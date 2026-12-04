@@ -165,9 +165,11 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/posts",
     auth,
     wrap(async (req, res) => {
-      const { imageBase64, imageUrl, caption } = req.body ?? {};
+      const { imageBase64, imageUrl, caption, stickers, textLayers } = req.body ?? {};
       const url = imageBase64 ? social.saveImage(imageBase64).url : imageUrl;
-      res.status(201).json({ post: await social.createPost(req.user.id, { imageUrl: url, caption }) });
+      res
+        .status(201)
+        .json({ post: await social.createPost(req.user.id, { imageUrl: url, caption, stickers, textLayers }) });
     })
   );
 
@@ -219,7 +221,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/stories",
     auth,
     wrap(async (req, res) => {
-      const { mediaBase64, caption, stickers, music, track, musicStyle, textOverlay } = req.body ?? {};
+      const { mediaBase64, caption, stickers, music, track, musicStyle, textOverlay, textLayers } = req.body ?? {};
       res.status(201).json({
         story: await social.createStory(req.user.id, {
           mediaBase64,
@@ -229,6 +231,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
           track: cleanTrack(track),
           musicStyle,
           textOverlay,
+          textLayers,
         }),
       });
     })

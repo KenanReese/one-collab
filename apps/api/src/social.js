@@ -201,6 +201,7 @@ function postRow(row, viewerId) {
     id: row.id,
     imageUrl: row.image_url,
     caption: row.caption,
+    overlays: row.overlays ?? null,
     createdAt: row.created_at.toISOString(),
     isMine: row.user_id === viewerId,
     user: publicUser({
@@ -215,11 +216,17 @@ function postRow(row, viewerId) {
   };
 }
 
-export async function createPost(userId, { imageUrl, caption }) {
+export async function createPost(userId, { imageUrl, caption, stickers, textLayers }) {
   if (!imageUrl) throw httpError(400, "imageUrl is required.");
+  const cleanedStickers = cleanStickers(stickers);
+  const cleanedTexts = cleanTextLayers(textLayers);
+  const overlays =
+    cleanedStickers.length > 0 || cleanedTexts.length > 0
+      ? { stickers: cleanedStickers, texts: cleanedTexts }
+      : null;
   const { rows } = await query(
-    `INSERT INTO posts (id, user_id, image_url, caption) VALUES ($1, $2, $3, $4) RETURNING id`,
-    [randomUUID(), userId, imageUrl, (caption ?? "").trim()]
+    `INSERT INTO posts (id, user_id, image_url, caption, overlays) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [randomUUID(), userId, imageUrl, (caption ?? "").trim(), overlays ? JSON.stringify(overlays) : null]
   );
   const { rows: full } = await query(`${POST_SELECT} WHERE p.id = $1`, [rows[0].id]);
   return { ...postRow(full[0], userId), ...emptyReactions(), commentCount: 0 };
@@ -318,14 +325,43 @@ export async function deleteComment(userId, commentId) {
 const MUSIC_STYLES = ["card", "pill", "hidden"];
 const TEXT_STYLES = ["classic", "bar", "accent", "neon", "mono", "serif"];
 
-function cleanTextOverlay(t) {
+const clamp = (v, lo, hi, dflt) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : dflt;
+};
+
+function cleanTextLayer(t) {
   if (!t || typeof t !== "object" || typeof t.text !== "string" || !t.text.trim()) return null;
   return {
     text: t.text.trim().slice(0, 150),
     style: TEXT_STYLES.includes(t.style) ? t.style : "classic",
-    x: Math.min(Math.max(Number(t.x) || 0.1, 0), 0.95),
-    y: Math.min(Math.max(Number(t.y) || 0.4, 0), 0.95),
+    x: clamp(t.x, 0, 0.95, 0.1),
+    y: clamp(t.y, 0, 0.95, 0.4),
+    scale: clamp(t.scale, 0.3, 4, 1),
+    rotate: clamp(t.rotate, -180, 180, 0),
   };
+}
+
+export function cleanTextLayers(layers) {
+  if (!Array.isArray(layers)) return [];
+  return layers.slice(0, 8).map(cleanTextLayer).filter(Boolean);
+}
+
+export function cleanStickers(stickers) {
+  if (!Array.isArray(stickers)) return [];
+  return stickers
+    .slice(0, 20)
+    .filter((s) => s && typeof s.emoji === "string")
+    .map((s) => ({
+      emoji: String(s.emoji).slice(0, 8),
+      x: clamp(s.x, 0, 1, 0.5),
+      y: clamp(s.y, 0, 1, 0.5),
+    }));
+}
+
+function legacyOverlayToLayer(t) {
+  const layer = cleanTextLayer(t);
+  return layer ? [layer] : [];
 }
 
 function storyRow(row, viewerId, viewCount = 0) {
@@ -338,7 +374,7 @@ function storyRow(row, viewerId, viewCount = 0) {
     music: row.music,
     track: row.track ?? null,
     musicStyle: MUSIC_STYLES.includes(row.music_style) ? row.music_style : "card",
-    textOverlay: row.text_overlay ?? null,
+    textLayers: row.text_layers ?? (row.text_overlay ? legacyOverlayToLayer(row.text_overlay) : []),
     mine: row.user_id === viewerId,
     viewCount,
     createdAt: row.created_at.toISOString(),
@@ -356,25 +392,21 @@ async function viewCountsFor(storyIds) {
   return map;
 }
 
-export async function createStory(userId, { mediaBase64, caption, stickers, music, track, musicStyle, textOverlay }) {
+export async function createStory(
+  userId,
+  { mediaBase64, caption, stickers, music, track, musicStyle, textOverlay, textLayers }
+) {
   const saved = saveMedia(mediaBase64);
-  const cleanStickers = Array.isArray(stickers)
-    ? stickers
-        .slice(0, 20)
-        .filter((s) => s && typeof s.emoji === "string")
-        .map((s) => ({
-          emoji: String(s.emoji).slice(0, 8),
-          x: Math.min(Math.max(Number(s.x) || 0.5, 0), 1),
-          y: Math.min(Math.max(Number(s.y) || 0.5, 0), 1),
-        }))
-    : [];
+  const layers = cleanTextLayers(
+    Array.isArray(textLayers) && textLayers.length > 0 ? textLayers : textOverlay ? [textOverlay] : []
+  );
   const musicText = track?.title
     ? `${String(track.title).slice(0, 80)} · ${String(track.artist ?? "").slice(0, 60)}`
     : music && String(music).trim()
     ? String(music).trim().slice(0, 100)
     : null;
   const { rows } = await query(
-    `INSERT INTO stories (id, user_id, media_url, media_type, caption, stickers, music, track, music_style, text_overlay)
+    `INSERT INTO stories (id, user_id, media_url, media_type, caption, stickers, music, track, music_style, text_layers)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
     [
       randomUUID(),
@@ -382,11 +414,11 @@ export async function createStory(userId, { mediaBase64, caption, stickers, musi
       saved.url,
       saved.mediaType,
       (caption ?? "").trim().slice(0, 200),
-      JSON.stringify(cleanStickers),
+      JSON.stringify(cleanStickers(stickers)),
       musicText,
       track ? JSON.stringify(track) : null,
       MUSIC_STYLES.includes(musicStyle) ? musicStyle : "card",
-      textOverlay ? JSON.stringify(cleanTextOverlay(textOverlay)) : null,
+      JSON.stringify(layers),
     ]
   );
   return storyRow(rows[0], userId);

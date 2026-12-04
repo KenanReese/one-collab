@@ -185,6 +185,8 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS story_id uuid REFERENCES stories(i
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS track jsonb;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS music_style text NOT NULL DEFAULT 'card';
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS text_overlay jsonb;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS text_layers jsonb;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS overlays jsonb;
 `;
 
 export async function initSchema() {
