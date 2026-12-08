@@ -3,17 +3,64 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { absUrl, api, type Conversation, type Message, type PublicUser } from "../api";
+import * as ImagePicker from "expo-image-picker";
+import * as FileSystem from "expo-file-system/legacy";
+import { useVideoPlayer, VideoView } from "expo-video";
+import { absUrl, api, type Conversation, type GifResult, type Message, type PublicUser } from "../api";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Card, ErrorBanner } from "../components";
 import { colors } from "../theme";
+
+type ChatMediaDraft = { base64DataUrl: string; mediaType: "image" | "video" | "gif"; previewUri: string };
+type ChatGifDraft = { mediaUrl: string; previewUri: string; mediaType: "gif" };
+
+async function pickChatMedia(): Promise<ChatMediaDraft | null> {
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) return null;
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images", "videos"],
+    allowsEditing: false,
+    quality: 0.8,
+    base64: true,
+  });
+  if (result.canceled || !result.assets[0]) return null;
+  const asset = result.assets[0];
+  if (asset.type === "video") {
+    const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+    const uri = asset.uri.toLowerCase();
+    const mime = uri.endsWith(".mov") ? "video/quicktime" : uri.endsWith(".webm") ? "video/webm" : "video/mp4";
+    return { base64DataUrl: `data:${mime};base64,${base64}`, mediaType: "video", previewUri: asset.uri };
+  }
+  const mimeType = asset.mimeType?.toLowerCase();
+  const isGif = mimeType === "image/gif" || asset.uri.toLowerCase().endsWith(".gif");
+  return {
+    base64DataUrl: `data:${isGif ? "image/gif" : "image/jpeg"};base64,${asset.base64}`,
+    mediaType: isGif ? "gif" : "image",
+    previewUri: asset.uri,
+  };
+}
+
+function MediaBubble({ messageMedia }: { messageMedia: NonNullable<Message["media"]> }) {
+  const uri = absUrl(messageMedia.url) ?? undefined;
+  const player = useVideoPlayer(uri ?? "", (p) => {
+    p.loop = false;
+  });
+
+  if (!uri) return null;
+  if (messageMedia.type === "video") {
+    return <VideoView style={styles.mediaBubble} player={player} nativeControls />;
+  }
+  return <Image source={{ uri }} style={styles.mediaBubble} />;
+}
 
 export function MessagesScreen({
   token,
@@ -26,6 +73,14 @@ export function MessagesScreen({
   const [results, setResults] = useState<PublicUser[]>([]);
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  function previewText(m: Message) {
+    if (m.body) return `${m.mine ? "You: " : ""}${m.body}`;
+    if (m.media?.type === "video") return `${m.mine ? "You: " : ""}🎬 Video`;
+    if (m.media?.type === "gif") return `${m.mine ? "You: " : ""}✨ GIF`;
+    if (m.media?.type === "image") return `${m.mine ? "You: " : ""}📷 Photo`;
+    return "";
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -87,8 +142,7 @@ export function MessagesScreen({
             >
               <Avatar user={item} size={44} />
               <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.name}>{item.name}</Text>
-                <Text style={styles.preview}>@{item.handle}</Text>
+                <Text style={styles.name}>@{item.handle}</Text>
               </View>
             </Pressable>
           )}
@@ -109,18 +163,24 @@ export function MessagesScreen({
             <Pressable style={styles.row} onPress={() => onOpenChat(item.user)}>
               <Avatar user={item.user} size={44} />
               <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.name}>{item.user.name}</Text>
-                <Text style={styles.preview} numberOfLines={1}>
-                  {item.lastMessage.mine ? "You: " : ""}
-                  {item.lastMessage.body}
-                </Text>
+                <Text style={styles.name}>@{item.user.handle}</Text>
+                <Text style={styles.preview} numberOfLines={1}>{previewText(item.lastMessage)}</Text>
               </View>
-              <Text style={styles.time}>
-                {new Date(item.lastMessage.createdAt).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })}
-              </Text>
+              <View style={{ alignItems: "flex-end", gap: 6 }}>
+                <Text style={styles.time}>
+                  {new Date(item.lastMessage.createdAt).toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </Text>
+                {(item.unreadCount ?? 0) > 0 && (
+                  <View style={styles.unreadBadge}>
+                    <Text style={styles.unreadBadgeText}>
+                      {item.unreadCount! > 99 ? "99+" : item.unreadCount}
+                    </Text>
+                  </View>
+                )}
+              </View>
             </Pressable>
           )}
         />
@@ -140,6 +200,9 @@ export function ChatScreen({
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
+  const [mediaDraft, setMediaDraft] = useState<ChatMediaDraft | null>(null);
+  const [gifDraft, setGifDraft] = useState<ChatGifDraft | null>(null);
+  const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<FlatList<Message>>(null);
   const insets = useSafeAreaInsets();
@@ -161,11 +224,18 @@ export function ChatScreen({
 
   async function send() {
     const body = draft.trim();
-    if (!body) return;
+    if (!body && !mediaDraft && !gifDraft) return;
     setDraft("");
     try {
-      const { message } = await api.sendMessage(token, user.id, body);
+      const { message } = await api.sendMessage(token, user.id, {
+        body,
+        mediaBase64: mediaDraft?.base64DataUrl,
+        mediaUrl: gifDraft?.mediaUrl,
+        mediaType: gifDraft?.mediaType,
+      });
       setMessages((prev) => [...prev, message]);
+      setMediaDraft(null);
+      setGifDraft(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Message failed to send.");
       setDraft(body);
@@ -175,15 +245,15 @@ export function ChatScreen({
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={0}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      keyboardVerticalOffset={Platform.OS === "ios" ? Math.max(insets.top, 24) : 0}
     >
       <View style={styles.chatHeader}>
         <Text style={styles.back} onPress={onBack}>
           ‹ Back
         </Text>
         <Avatar user={user} size={32} />
-        <Text style={[styles.name, { marginLeft: 10 }]}>{user.name}</Text>
+        <Text style={[styles.name, { marginLeft: 10 }]}>@{user.handle}</Text>
       </View>
       <ErrorBanner message={error} />
       <FlatList
@@ -205,14 +275,57 @@ export function ChatScreen({
                 </Text>
               </View>
             )}
-            <Text style={{ color: item.mine ? "#09090b" : colors.text, fontSize: 15 }}>{item.body}</Text>
+            {item.media && <MediaBubble messageMedia={item.media} />}
+            {!!item.body && <Text style={{ color: item.mine ? "#09090b" : colors.text, fontSize: 15 }}>{item.body}</Text>}
           </View>
         )}
       />
+      {mediaDraft && (
+        <View style={styles.mediaPreview}>
+          {mediaDraft.mediaType === "video" ? (
+            <Text style={{ color: colors.text, fontSize: 12 }}>🎬 Video ready to send</Text>
+          ) : mediaDraft.mediaType === "gif" ? (
+            <Image source={{ uri: mediaDraft.previewUri }} style={styles.mediaPreviewImage} />
+          ) : (
+            <Image source={{ uri: mediaDraft.previewUri }} style={styles.mediaPreviewImage} />
+          )}
+          <Pressable onPress={() => setMediaDraft(null)}>
+            <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "700" }}>Remove</Text>
+          </Pressable>
+        </View>
+      )}
+      {gifDraft && (
+        <View style={styles.mediaPreview}>
+          <Image source={{ uri: gifDraft.previewUri }} style={styles.mediaPreviewImage} />
+          <Text style={{ color: colors.text, fontSize: 12 }}>✨ GIF ready to send</Text>
+          <Pressable onPress={() => setGifDraft(null)}>
+            <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "700" }}>Remove</Text>
+          </Pressable>
+        </View>
+      )}
       <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
+        <Pressable
+          style={styles.mediaBtn}
+          onPress={async () => {
+            try {
+              const picked = await pickChatMedia();
+              if (picked) {
+                setGifDraft(null);
+                setMediaDraft(picked);
+              }
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not pick media.");
+            }
+          }}
+        >
+          <Text style={{ color: colors.text, fontSize: 18 }}>＋</Text>
+        </Pressable>
+        <Pressable style={styles.gifBtn} onPress={() => setGifPickerOpen(true)}>
+          <Text style={styles.gifBtnText}>GIF</Text>
+        </Pressable>
         <TextInput
           style={styles.input}
-          placeholder={`Message ${user.name.split(" ")[0]}…`}
+          placeholder={`Message @${user.handle}…`}
           placeholderTextColor={colors.muted}
           value={draft}
           onChangeText={setDraft}
@@ -222,7 +335,85 @@ export function ChatScreen({
           <Text style={{ color: "#09090b", fontWeight: "800" }}>Send</Text>
         </Pressable>
       </View>
+      <GifPickerModal
+        visible={gifPickerOpen}
+        token={token}
+        onClose={() => setGifPickerOpen(false)}
+        onPick={(gif) => {
+          setMediaDraft(null);
+          setGifDraft({ mediaType: "gif", mediaUrl: gif.url, previewUri: gif.previewUrl });
+          setGifPickerOpen(false);
+        }}
+      />
     </KeyboardAvoidingView>
+  );
+}
+
+function GifPickerModal({
+  visible,
+  token,
+  onClose,
+  onPick,
+}: {
+  visible: boolean;
+  token: string;
+  onClose: () => void;
+  onPick: (gif: GifResult) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [q, setQ] = useState("");
+  const [gifs, setGifs] = useState<GifResult[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    const t = setTimeout(async () => {
+      if (!q.trim()) {
+        setGifs([]);
+        return;
+      }
+      try {
+        const { gifs } = await api.searchGifs(token, q.trim());
+        setGifs(gifs);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not search GIFs.");
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, token, visible]);
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.pickerBackdrop}>
+        <View style={[styles.pickerSheet, { paddingBottom: 16 + insets.bottom }]}>
+          <View style={{ alignItems: "center", flexDirection: "row", justifyContent: "space-between" }}>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "800" }}>Search GIFs</Text>
+            <Pressable onPress={onClose}>
+              <Text style={{ color: colors.accent, fontWeight: "700" }}>Done</Text>
+            </Pressable>
+          </View>
+          <TextInput
+            style={styles.search}
+            placeholder="Search GIFs…"
+            placeholderTextColor={colors.muted}
+            value={q}
+            onChangeText={setQ}
+          />
+          <ErrorBanner message={error} />
+          <ScrollView contentContainerStyle={styles.gifGrid}>
+            {gifs.map((g) => (
+              <Pressable key={g.id} onPress={() => onPick(g)}>
+                <Image source={{ uri: g.previewUrl }} style={styles.gifThumb} />
+              </Pressable>
+            ))}
+            {q.trim() && gifs.length === 0 && !error && (
+              <Text style={{ color: colors.muted, width: "100%" }}>No GIFs found.</Text>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -250,6 +441,15 @@ const styles = StyleSheet.create({
   name: { color: colors.text, fontSize: 15, fontWeight: "700" },
   preview: { color: colors.muted, fontSize: 13, marginTop: 2 },
   time: { color: colors.muted, fontSize: 12 },
+  unreadBadge: {
+    alignItems: "center",
+    backgroundColor: "#ef4444",
+    borderRadius: 999,
+    minWidth: 22,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  unreadBadgeText: { color: "#fff", fontSize: 11, fontWeight: "800" },
   chatHeader: { alignItems: "center", flexDirection: "row", marginBottom: 8 },
   back: { color: colors.accent, fontSize: 16, marginRight: 14 },
   bubble: {
@@ -263,7 +463,36 @@ const styles = StyleSheet.create({
   theirs: { alignSelf: "flex-start", backgroundColor: colors.card },
   storyRef: { alignItems: "center", flexDirection: "row", gap: 8, marginBottom: 6 },
   storyThumb: { borderRadius: 6, height: 44, width: 32 },
+  mediaBubble: { borderRadius: 10, height: 170, marginBottom: 6, width: 170 },
+  mediaPreview: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 6,
+    paddingHorizontal: 2,
+  },
+  mediaPreviewImage: { borderRadius: 8, height: 48, width: 48 },
   inputRow: { alignItems: "flex-end", flexDirection: "row", gap: 8, paddingTop: 8 },
+  mediaBtn: {
+    alignItems: "center",
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 14,
+    borderWidth: 1,
+    height: 42,
+    justifyContent: "center",
+    width: 42,
+  },
+  gifBtn: {
+    alignItems: "center",
+    borderColor: colors.border,
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+  },
+  gifBtnText: { color: colors.text, fontSize: 12, fontWeight: "800" },
   input: {
     backgroundColor: colors.card,
     borderColor: colors.border,
@@ -282,4 +511,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 11,
   },
+  pickerBackdrop: { backgroundColor: "rgba(0,0,0,0.82)", flex: 1, justifyContent: "flex-end" },
+  pickerSheet: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    maxHeight: "75%",
+    padding: 14,
+  },
+  gifGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 6 },
+  gifThumb: { borderRadius: 8, height: 110, width: 110 },
 });

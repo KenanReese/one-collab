@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type StorySticker, type TextLayer, type TextStyleKey } from "@/lib/api";
 
 export const OVERLAY_EMOJIS = ["🔥", "❤️", "🎉", "😂", "🎤", "🎧", "💯", "👀", "✨", "🙌", "📸", "💸"];
@@ -94,6 +94,22 @@ export function OverlayCanvasEditor({
   const [dragSticker, setDragSticker] = useState<number | null>(null);
   const [dragText, setDragText] = useState<number | null>(null);
   const [selText, setSelText] = useState<number | null>(null);
+  const activePointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gesture = useRef<{
+    textIndex: number;
+    startDist: number;
+    startAngle: number;
+    startCx: number;
+    startCy: number;
+    baseScale: number;
+    baseRotate: number;
+    baseX: number;
+    baseY: number;
+  } | null>(null);
+
+  function clamp(n: number, min: number, max: number) {
+    return Math.min(Math.max(n, min), max);
+  }
 
   function place(e: React.MouseEvent<HTMLDivElement>) {
     if (dragSticker !== null || dragText !== null) return;
@@ -108,10 +124,47 @@ export function OverlayCanvasEditor({
   }
 
   function move(e: React.PointerEvent<HTMLDivElement>) {
+    if (activePointers.current.has(e.pointerId)) {
+      activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (dragText !== null && activePointers.current.size >= 2) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const points = Array.from(activePointers.current.values()).slice(0, 2);
+      const [a, b] = points;
+      const cx = (a.x + b.x) / 2;
+      const cy = (a.y + b.y) / 2;
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      const angle = Math.atan2(b.y - a.y, b.x - a.x);
+      const current = texts[dragText];
+      if (!current) return;
+      if (!gesture.current || gesture.current.textIndex !== dragText) {
+        gesture.current = {
+          textIndex: dragText,
+          startDist: dist,
+          startAngle: angle,
+          startCx: cx,
+          startCy: cy,
+          baseScale: current.scale,
+          baseRotate: current.rotate,
+          baseX: current.x,
+          baseY: current.y,
+        };
+        return;
+      }
+      const g = gesture.current;
+      const scale = clamp(g.baseScale * (dist / Math.max(g.startDist, 1)), 0.3, 4);
+      const rotate = clamp(g.baseRotate + ((angle - g.startAngle) * 180) / Math.PI, -180, 180);
+      const x = clamp(g.baseX + (cx - g.startCx) / rect.width, 0, 0.92);
+      const y = clamp(g.baseY + (cy - g.startCy) / rect.height, 0, 0.92);
+      setTexts((prev) => prev.map((t, i) => (i === dragText ? { ...t, x, y, scale, rotate } : t)));
+      return;
+    }
+
     if (dragSticker === null && dragText === null) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0.02), 0.95);
-    const y = Math.min(Math.max((e.clientY - rect.top) / rect.height, 0.02), 0.95);
+    const x = clamp((e.clientX - rect.left) / rect.width, 0.02, 0.95);
+    const y = clamp((e.clientY - rect.top) / rect.height, 0.02, 0.95);
     if (dragSticker !== null) {
       setStickers((prev) => prev.map((s, i) => (i === dragSticker ? { ...s, x, y } : s)));
     } else if (dragText !== null) {
@@ -146,10 +199,20 @@ export function OverlayCanvasEditor({
         onPointerUp={() => {
           setDragSticker(null);
           setDragText(null);
+          activePointers.current.clear();
+          gesture.current = null;
+        }}
+        onPointerCancel={() => {
+          setDragSticker(null);
+          setDragText(null);
+          activePointers.current.clear();
+          gesture.current = null;
         }}
         onPointerLeave={() => {
           setDragSticker(null);
           setDragText(null);
+          activePointers.current.clear();
+          gesture.current = null;
         }}
       >
         {children}
@@ -177,8 +240,15 @@ export function OverlayCanvasEditor({
             key={`t${i}`}
             onPointerDown={(e) => {
               e.stopPropagation();
+              if (e.pointerType === "touch") {
+                activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+              }
               setDragText(i);
               setSelText(i);
+            }}
+            onPointerUp={(e) => {
+              activePointers.current.delete(e.pointerId);
+              if (activePointers.current.size < 2) gesture.current = null;
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
@@ -193,7 +263,7 @@ export function OverlayCanvasEditor({
               top: `${layer.y * 100}%`,
               transform: `rotate(${layer.rotate}deg) scale(${layer.scale})`,
             }}
-            title="Drag to move · double-click to edit"
+            title="Drag to move · pinch to resize/rotate · double-click to edit"
           >
             <StyledTextSpan text={layer.text} styleKey={layer.style} />
           </span>

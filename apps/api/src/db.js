@@ -181,12 +181,32 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_sender_idx ON messages (sender_id, created_at);
 CREATE INDEX IF NOT EXISTS messages_recipient_idx ON messages (recipient_id, created_at);
 
+CREATE TABLE IF NOT EXISTS message_reads (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  peer_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  last_read_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, peer_id)
+);
+
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS story_id uuid REFERENCES stories(id) ON DELETE SET NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_url text;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_type text;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS track jsonb;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS music_style text NOT NULL DEFAULT 'card';
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS text_overlay jsonb;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS text_layers jsonb;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS overlays jsonb;
+
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type text NOT NULL CHECK (type IN ('add', 'withdraw')),
+  amount_cents integer NOT NULL CHECK (amount_cents > 0),
+  note text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS wallet_tx_user_idx ON wallet_transactions (user_id, created_at DESC);
 `;
 
 export async function initSchema() {

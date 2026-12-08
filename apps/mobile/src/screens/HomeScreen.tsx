@@ -56,7 +56,7 @@ export function HomeScreen({
     <View style={styles.container}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.hello}>{user ? `Hey, ${user.name.split(" ")[0]}` : "One Collab"}</Text>
+          <Text style={styles.hello}>{user ? `Hey, @${user.handle}` : "One Collab"}</Text>
           {user && (
             <Text style={styles.balance}>
               Wallet <Text style={{ color: colors.accent, fontWeight: "700" }}>{money(user.balanceCents)}</Text>
@@ -91,7 +91,7 @@ export function HomeScreen({
                 <StatusChip status={item.status} />
               </View>
               <Text style={styles.cardSub}>
-                {item.role === "payer" ? `You → ${item.payee.name}` : `${item.payer.name} → You`}
+                {item.role === "payer" ? `You → @${item.payee.handle}` : `@${item.payer.handle} → You`}
               </Text>
               <Text style={styles.cardSub}>
                 {new Date(item.scheduledAt).toLocaleString()}

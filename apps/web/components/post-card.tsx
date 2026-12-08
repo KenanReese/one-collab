@@ -75,8 +75,8 @@ export function PostCard({
         <Link href={`/app/u/${post.user.id}`} className="flex items-center gap-3">
           <UserAvatar user={post.user} size={36} />
           <span>
-            <span className="block text-sm font-bold text-white">{post.user.name}</span>
-            <span className="block text-xs text-zinc-500">@{post.user.handle}</span>
+            <span className="block text-sm font-bold text-white">@{post.user.handle}</span>
+            <span className="block text-xs text-zinc-500">{post.user.bio || "One Collab creator"}</span>
           </span>
         </Link>
         {!post.isMine && (
@@ -89,8 +89,17 @@ export function PostCard({
         )}
       </div>
       <div className="relative">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={absUrl(post.imageUrl) ?? ""} alt={post.caption || "Post"} className="aspect-square w-full object-cover" />
+        {post.mediaType === "video" ? (
+          <video
+            src={absUrl(post.imageUrl) ?? undefined}
+            controls
+            playsInline
+            className="aspect-square w-full object-cover"
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={absUrl(post.imageUrl) ?? ""} alt={post.caption || "Post"} className="aspect-square w-full object-cover" />
+        )}
         <OverlaysView stickers={post.overlays?.stickers} texts={post.overlays?.texts} />
       </div>
       <div className="space-y-2 px-4 py-3">
@@ -118,7 +127,7 @@ export function PostCard({
         </div>
         {!!post.caption && (
           <p className="text-sm leading-relaxed text-zinc-200">
-            <span className="font-bold text-white">{post.user.handle}</span> {post.caption}
+            <span className="font-bold text-white">@{post.user.handle}</span> {post.caption}
           </p>
         )}
         <p className="text-xs text-zinc-600">{new Date(post.createdAt).toLocaleString()}</p>
@@ -131,7 +140,7 @@ export function PostCard({
               <div key={c.id} className="flex gap-2">
                 <UserAvatar user={c.user} size={26} />
                 <p className="flex-1 text-sm text-zinc-200">
-                  <span className="font-bold text-white">{c.user.handle}</span> {c.body}
+                  <span className="font-bold text-white">@{c.user.handle}</span> {c.body}
                   <span className="ml-2 text-xs text-zinc-600">{new Date(c.createdAt).toLocaleDateString()}</span>
                 </p>
               </div>

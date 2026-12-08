@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, session } from "../api";
-import { Button, ErrorBanner, Input } from "../components";
+import { Button, ErrorBanner, Input, OCLogo } from "../components";
 import { colors } from "../theme";
 
 export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string) => void }) {
@@ -33,7 +33,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string) => void
     >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.logo}>
-          <Text style={styles.logoText}>OC</Text>
+          <OCLogo size={64} />
         </View>
         <Text style={styles.title}>One Collab</Text>
         <Text style={styles.subtitle}>
@@ -84,16 +84,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string) => void
 
 const styles = StyleSheet.create({
   container: { flexGrow: 1, justifyContent: "center", padding: 24 },
-  logo: {
-    alignItems: "center",
-    alignSelf: "center",
-    backgroundColor: colors.accent,
-    borderRadius: 16,
-    height: 64,
-    justifyContent: "center",
-    width: 64,
-  },
-  logoText: { color: "#09090b", fontSize: 24, fontWeight: "900" },
+  logo: { alignItems: "center", alignSelf: "center" },
   title: {
     color: colors.text,
     fontSize: 32,

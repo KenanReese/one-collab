@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { absUrl, api, money, session, type Profile, type PublicUser, type User } from "../api";
 import { Avatar, Button, Card, ErrorBanner, Input } from "../components";
@@ -84,17 +85,23 @@ export function ProfileScreen({
   me,
   onSignedOut,
   onBack,
+  onOpenWallet,
 }: {
   token: string;
   me: User;
   onSignedOut: () => void;
   onBack?: () => void;
+  onOpenWallet: () => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [wallet, setWallet] = useState(me.balanceCents);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [bio, setBio] = useState(me.bio ?? "");
+  const [publicUsername, setPublicUsername] = useState((me.handle ?? "").replace(/^@+/, ""));
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [newPost, setNewPost] = useState<{ imageBase64: string; caption: string } | null>(null);
   const insets = useSafeAreaInsets();
@@ -105,6 +112,7 @@ export function ProfileScreen({
       setProfile(p);
       setWallet(meRes.user.balanceCents);
       setBio(p.user.bio);
+      setPublicUsername((p.user.handle ?? "").replace(/^@+/, ""));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load your profile.");
@@ -175,6 +183,45 @@ export function ProfileScreen({
     onSignedOut();
   }
 
+  async function savePublicUsername() {
+    setBusy(true);
+    try {
+      await api.updateMe(token, {
+        handle: publicUsername.trim().replace(/^@+/, ""),
+        bio: bio.trim().slice(0, 300),
+      });
+      setSettingsOpen(false);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your profile settings.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetPassword() {
+    setBusy(true);
+    try {
+      await api.changePassword(token, { currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setError(null);
+      Alert.alert("Password updated", "Your password was reset successfully.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reset your password.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openSettings() {
+    setPublicUsername((profile?.user.handle ?? me.handle ?? "").replace(/^@+/, ""));
+    setBio(profile?.user.bio ?? me.bio ?? "");
+    setCurrentPassword("");
+    setNewPassword("");
+    setSettingsOpen(true);
+  }
+
   if (!profile) {
     return (
       <View style={[styles.container, { justifyContent: "center" }]}>
@@ -186,11 +233,19 @@ export function ProfileScreen({
 
   return (
     <ScrollView style={{ backgroundColor: colors.bg, flex: 1 }} contentContainerStyle={styles.container}>
-      {onBack && (
-        <Text style={styles.backLink} onPress={onBack}>
-          ‹ Back
-        </Text>
-      )}
+      <View style={styles.topRow}>
+        {onBack ? (
+          <Text style={styles.backLink} onPress={onBack}>
+            ‹ Back
+          </Text>
+        ) : (
+          <View />
+        )}
+        <Pressable style={styles.settingsBtn} onPress={openSettings}>
+          <Ionicons name="settings-outline" size={18} color={colors.text} />
+          <Text style={styles.settingsText}>Settings</Text>
+        </Pressable>
+      </View>
       <View style={styles.headerRow}>
         <Pressable onPress={changeAvatar}>
           <Avatar user={profile.user} size={84} />
@@ -198,8 +253,7 @@ export function ProfileScreen({
         </Pressable>
         <Stats profile={profile} />
       </View>
-      <Text style={styles.name}>{profile.user.name}</Text>
-      <Text style={styles.handle}>@{profile.user.handle}</Text>
+      <Text style={styles.name}>@{profile.user.handle}</Text>
 
       {editing ? (
         <View style={{ marginTop: 12 }}>
@@ -229,12 +283,15 @@ export function ProfileScreen({
         </>
       )}
 
-      <Card style={{ marginTop: 16 }}>
-        <Text style={{ color: colors.muted, fontSize: 13 }}>OC wallet</Text>
-        <Text style={{ color: colors.accent, fontSize: 24, fontWeight: "900", marginTop: 2 }}>
-          {money(wallet)}
-        </Text>
-      </Card>
+      <Pressable onPress={onOpenWallet}>
+        <Card style={{ marginTop: 16 }}>
+          <Text style={{ color: colors.muted, fontSize: 13 }}>OC wallet</Text>
+          <Text style={{ color: colors.accent, fontSize: 24, fontWeight: "900", marginTop: 2 }}>
+            {money(wallet)}
+          </Text>
+          <Text style={{ color: colors.accent, fontSize: 12, marginTop: 6 }}>Tap to open wallet →</Text>
+        </Card>
+      </Pressable>
 
       <ErrorBanner message={error} />
 
@@ -268,6 +325,78 @@ export function ProfileScreen({
               <View style={{ flex: 1 }}>
                 <Button title="Cancel" onPress={() => setNewPost(null)} variant="secondary" />
               </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={settingsOpen} transparent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { paddingBottom: 24 + insets.bottom }]}>
+            <Text style={styles.modalTitle}>Settings</Text>
+            <Input
+              label="Public username"
+              value={publicUsername}
+              onChangeText={(value) => setPublicUsername(value.replace(/\s+/g, "").toLowerCase().replace(/^@+/, ""))}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="your.public-name"
+            />
+            <Input
+              label="Bio"
+              value={bio}
+              onChangeText={setBio}
+              multiline
+              autoCapitalize="sentences"
+              placeholder="Tell clients what you do…"
+            />
+            <Text style={styles.settingsHint}>Shown as @{publicUsername || "username"} and never as your email.</Text>
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Button title="Save profile" onPress={savePublicUsername} busy={busy} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  title="Cancel"
+                  onPress={() => {
+                    setPublicUsername((profile.user.handle ?? "").replace(/^@+/, ""));
+                    setBio(profile.user.bio ?? "");
+                    setCurrentPassword("");
+                    setNewPassword("");
+                    setSettingsOpen(false);
+                  }}
+                  variant="secondary"
+                />
+              </View>
+            </View>
+
+            <View style={styles.settingsDivider} />
+            <Input
+              label="Current password"
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="Enter current password"
+            />
+            <Input
+              label="New password"
+              value={newPassword}
+              onChangeText={setNewPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="At least 8 characters"
+            />
+            <Button title="Reset password" onPress={resetPassword} busy={busy} />
+
+            <View style={{ marginTop: 10 }}>
+              <Button
+                title="Log out"
+                onPress={logout}
+                variant="danger"
+              />
             </View>
           </View>
         </View>
@@ -329,8 +458,7 @@ export function UserProfileScreen({
             <Avatar user={profile.user} size={84} />
             <Stats profile={profile} />
           </View>
-          <Text style={styles.name}>{profile.user.name}</Text>
-          <Text style={styles.handle}>@{profile.user.handle}</Text>
+          <Text style={styles.name}>@{profile.user.handle}</Text>
           {!!profile.user.bio && <Text style={styles.bio}>{profile.user.bio}</Text>}
 
           {!profile.isMe && (
@@ -362,8 +490,21 @@ export function UserProfileScreen({
 
 const styles = StyleSheet.create({
   container: { padding: 16, paddingBottom: 150, paddingTop: 60 },
+  topRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginBottom: 12 },
   back: { color: colors.accent, fontSize: 16, marginBottom: 12 },
-  backLink: { color: colors.accent, fontSize: 16, marginBottom: 12 },
+  backLink: { color: colors.accent, fontSize: 16 },
+  settingsBtn: {
+    alignItems: "center",
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  settingsText: { color: colors.text, fontSize: 12, fontWeight: "700" },
   headerRow: { alignItems: "center", flexDirection: "row", gap: 20 },
   changePhoto: { color: colors.accent, fontSize: 12, marginTop: 4, textAlign: "center" },
   stats: { flex: 1, flexDirection: "row", justifyContent: "space-around" },
@@ -371,7 +512,6 @@ const styles = StyleSheet.create({
   statNum: { color: colors.text, fontSize: 18, fontWeight: "800" },
   statLabel: { color: colors.muted, fontSize: 12, marginTop: 2 },
   name: { color: colors.text, fontSize: 20, fontWeight: "800", marginTop: 12 },
-  handle: { color: colors.muted, fontSize: 14, marginTop: 2 },
   bio: { color: colors.text, fontSize: 14, lineHeight: 20, marginTop: 8 },
   editLink: { color: colors.accent, fontSize: 14, marginTop: 6 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 16 },
@@ -394,6 +534,8 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalTitle: { color: colors.text, fontSize: 18, fontWeight: "800", marginBottom: 14 },
+  settingsHint: { color: colors.muted, fontSize: 12, marginTop: -4 },
+  settingsDivider: { borderTopColor: colors.border, borderTopWidth: 1, marginVertical: 14 },
   preview: { aspectRatio: 1, borderRadius: 12, marginBottom: 12, width: "100%" },
   captionInput: {
     backgroundColor: colors.bg,

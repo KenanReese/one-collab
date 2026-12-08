@@ -263,7 +263,7 @@ export function StoriesRow({
               <Avatar user={g.user} size={54} />
             </View>
             <Text style={styles.bubbleLabel} numberOfLines={1}>
-              {g.user.id === me.id ? "You" : g.user.name.split(" ")[0]}
+              {g.user.id === me.id ? "You" : `@${g.user.handle}`}
             </Text>
           </Pressable>
         ))}
@@ -683,7 +683,7 @@ export function StoryViewer({
         <View style={styles.viewerHeader}>
           <Avatar user={group.user} size={34} />
           <View style={{ flex: 1, marginLeft: 10 }}>
-            <Text style={{ color: colors.text, fontSize: 14, fontWeight: "800" }}>{group.user.name}</Text>
+            <Text style={{ color: colors.text, fontSize: 14, fontWeight: "800" }}>@{group.user.handle}</Text>
             <Text style={{ color: "rgba(255,255,255,0.7)", fontSize: 11 }}>
               {new Date(story.createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
             </Text>
@@ -739,7 +739,7 @@ export function StoryViewer({
               <View style={styles.replyRow}>
                 <TextInput
                   style={styles.replyInput}
-                  placeholder={sent ? "Sent 💬" : `Reply to ${group.user.name.split(" ")[0]}…`}
+                  placeholder={sent ? "Sent 💬" : `Reply to @${group.user.handle}…`}
                   placeholderTextColor={sent ? colors.accent : "rgba(255,255,255,0.6)"}
                   value={reply}
                   onChangeText={setReply}
@@ -774,7 +774,7 @@ export function StoryViewer({
                 <View key={v.user.id} style={styles.viewerRow}>
                   <Avatar user={v.user} size={36} />
                   <Text style={{ color: colors.text, flex: 1, fontSize: 14, fontWeight: "700", marginLeft: 10 }}>
-                    {v.user.name}
+                    @{v.user.handle}
                   </Text>
                   <Text style={{ color: colors.muted, fontSize: 12 }}>
                     {new Date(v.viewedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}

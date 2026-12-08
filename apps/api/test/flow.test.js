@@ -254,10 +254,18 @@ test("social: profiles, posts, follows, and messaging", async () => {
   const updated = await api("/api/users/me", {
     method: "PATCH",
     token: ava.body.token,
-    body: { bio: "Vocalist. Booked via OC.", avatarBase64: png },
+    body: { bio: "Vocalist. Booked via OC.", handle: "ava.vocals", avatarBase64: png },
   });
   assert.equal(updated.body.user.bio, "Vocalist. Booked via OC.");
+  assert.equal(updated.body.user.handle, "ava.vocals");
   assert.ok(updated.body.user.avatarUrl.startsWith("/uploads/"));
+
+  const takenHandle = await api("/api/users/me", {
+    method: "PATCH",
+    token: pat.body.token,
+    body: { handle: "ava.vocals" },
+  });
+  assert.equal(takenHandle.status, 409);
 
   // Post a photo.
   const post = await api("/api/posts", {
@@ -267,6 +275,15 @@ test("social: profiles, posts, follows, and messaging", async () => {
   });
   assert.equal(post.status, 201);
   assert.equal(post.body.post.caption, "Studio night 🎙");
+
+  const videoPost = await api("/api/posts", {
+    method: "POST",
+    token: ava.body.token,
+    body: { imageBase64: png.replace("image/png", "video/mp4"), caption: "Practice clip" },
+  });
+  assert.equal(videoPost.status, 201);
+  assert.equal(videoPost.body.post.mediaType, "video");
+  await api(`/api/posts/${videoPost.body.post.id}`, { method: "DELETE", token: ava.body.token });
 
   // Pat sees it in the feed and follows Ava.
   const feed = await api("/api/feed", { token: pat.body.token });
@@ -285,6 +302,10 @@ test("social: profiles, posts, follows, and messaging", async () => {
   // Search finds Ava.
   const search = await api("/api/users/search?q=ava", { token: pat.body.token });
   assert.equal(search.body.users.length, 1);
+  const gifs = await api("/api/gifs/search?q=happy", { token: pat.body.token });
+  assert.equal(gifs.status, 200);
+  assert.ok(Array.isArray(gifs.body.gifs));
+  assert.ok(gifs.body.gifs.length > 0);
 
   // DM thread both ways.
   await api(`/api/messages/${ava.body.user.id}`, {
@@ -297,16 +318,38 @@ test("social: profiles, posts, follows, and messaging", async () => {
     token: ava.body.token,
     body: { body: "Yes! Send the collab." },
   });
+  await api(`/api/messages/${ava.body.user.id}`, {
+    method: "POST",
+    token: pat.body.token,
+    body: {
+      mediaBase64: "data:image/gif;base64,R0lGODdhAQABAIAAAP///////ywAAAAAAQABAAACAkQBADs=",
+    },
+  });
 
   const threadView = await api(`/api/messages/${pat.body.user.id}`, { token: ava.body.token });
-  assert.equal(threadView.body.messages.length, 2);
+  assert.equal(threadView.body.messages.length, 3);
   assert.equal(threadView.body.messages[0].mine, false);
   assert.equal(threadView.body.messages[1].mine, true);
+  assert.equal(threadView.body.messages[2].media.type, "gif");
 
   const convos = await api("/api/messages", { token: pat.body.token });
   assert.equal(convos.body.conversations.length, 1);
   assert.equal(convos.body.conversations[0].user.name, "Ava Artist");
-  assert.equal(convos.body.conversations[0].lastMessage.body, "Yes! Send the collab.");
+  assert.equal(convos.body.conversations[0].lastMessage.body, "");
+  assert.equal(convos.body.conversations[0].lastMessage.media.type, "gif");
+  assert.equal(convos.body.conversations[0].unreadCount, 0);
+
+  // A new incoming message becomes unread until the thread is opened.
+  await api(`/api/messages/${pat.body.user.id}`, {
+    method: "POST",
+    token: ava.body.token,
+    body: { body: "Ping?" },
+  });
+  const convosUnread = await api("/api/messages", { token: pat.body.token });
+  assert.equal(convosUnread.body.conversations[0].unreadCount, 1);
+  await api(`/api/messages/${ava.body.user.id}`, { token: pat.body.token });
+  const convosAfterRead = await api("/api/messages", { token: pat.body.token });
+  assert.equal(convosAfterRead.body.conversations[0].unreadCount, 0);
 
   // Reactions: heart it, switch to like, toggle off.
   const postId = post.body.post.id;
@@ -810,6 +853,47 @@ test("stories: post with stickers and music, grouped feed, owner delete", async 
   assert.equal(after.body.groups.length, 0);
 });
 
+test("wallet: add and withdraw funds with transaction history", async () => {
+  await reset();
+
+  const u = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Wallet User", email: "wallet@x.com", password: "password-123" },
+  });
+  const token = u.body.token;
+
+  const add = await api("/api/wallet/add", {
+    method: "POST",
+    token,
+    body: { amountCents: 1250 },
+  });
+  assert.equal(add.status, 200);
+  assert.equal(add.body.user.balanceCents, 51250);
+
+  const withdraw = await api("/api/wallet/withdraw", {
+    method: "POST",
+    token,
+    body: { amountCents: 250 },
+  });
+  assert.equal(withdraw.status, 200);
+  assert.equal(withdraw.body.user.balanceCents, 51000);
+
+  const list = await api("/api/wallet/transactions", { token });
+  assert.equal(list.status, 200);
+  assert.equal(list.body.transactions.length, 2);
+  assert.equal(list.body.transactions[0].type, "withdraw");
+  assert.equal(list.body.transactions[0].amountCents, 250);
+  assert.equal(list.body.transactions[1].type, "add");
+  assert.equal(list.body.transactions[1].amountCents, 1250);
+
+  const tooMuch = await api("/api/wallet/withdraw", {
+    method: "POST",
+    token,
+    body: { amountCents: 99999999 },
+  });
+  assert.equal(tooMuch.status, 402);
+});
+
 test("passwords are stored as bcrypt hashes, never plain text", async () => {
   await reset();
 
@@ -827,4 +911,41 @@ test("passwords are stored as bcrypt hashes, never plain text", async () => {
     body: { name: "S", email: "s@x.com", password: "short" },
   });
   assert.equal(short.status, 400);
+});
+
+test("users can reset password from settings with current password", async () => {
+  await reset();
+
+  const reg = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Reset User", email: "reset@x.com", password: "password-123" },
+  });
+  const token = reg.body.token;
+
+  const wrongCurrent = await api("/api/users/me/password", {
+    method: "POST",
+    token,
+    body: { currentPassword: "wrong-password", newPassword: "new-password-123" },
+  });
+  assert.equal(wrongCurrent.status, 401);
+
+  const changed = await api("/api/users/me/password", {
+    method: "POST",
+    token,
+    body: { currentPassword: "password-123", newPassword: "new-password-123" },
+  });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.ok, true);
+
+  const oldLogin = await api("/api/auth/login", {
+    method: "POST",
+    body: { email: "reset@x.com", password: "password-123" },
+  });
+  assert.equal(oldLogin.status, 401);
+
+  const newLogin = await api("/api/auth/login", {
+    method: "POST",
+    body: { email: "reset@x.com", password: "new-password-123" },
+  });
+  assert.equal(newLogin.status, 200);
 });

@@ -41,6 +41,24 @@ export function Avatar({
   );
 }
 
+export function OCLogo({ size = 36 }: { size?: number }) {
+  const radius = Math.max(10, Math.round(size * 0.22));
+  return (
+    <View
+      style={{
+        alignItems: "center",
+        backgroundColor: colors.accent,
+        borderRadius: radius,
+        height: size,
+        justifyContent: "center",
+        width: size,
+      }}
+    >
+      <Text style={{ color: "#09090b", fontSize: Math.round(size * 0.44), fontWeight: "900" }}>OC</Text>
+    </View>
+  );
+}
+
 export function Button({
   title,
   onPress,

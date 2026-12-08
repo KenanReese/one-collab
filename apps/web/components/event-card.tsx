@@ -66,7 +66,7 @@ export function EventCard({
       <div className="p-4">
         <h3 className="text-lg font-bold text-white">{event.title}</h3>
         <Link href={`/app/u/${event.host.id}`} className="text-sm text-zinc-400 hover:text-white">
-          Hosted by {event.host.name}
+          Hosted by @{event.host.handle}
         </Link>
         <p className="mt-1 text-sm text-zinc-400">
           {new Date(event.startsAt).toLocaleString()}

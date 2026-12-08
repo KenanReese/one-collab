@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { absUrl, api, type Conversation, type Message, type PublicUser } from "@/lib/api";
+import { absUrl, api, fileToBase64, type Conversation, type GifResult, type Message, type PublicUser } from "@/lib/api";
 import { AppShell, ErrorNote, Spinner, UserAvatar, useAuth } from "@/components/app-shell";
 
 export default function MessagesPage() {
@@ -20,10 +20,16 @@ function MessagesInner() {
   const [active, setActive] = useState<PublicUser | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
+  const [mediaDraft, setMediaDraft] = useState<{ base64: string; type: "image" | "video" | "gif"; previewUrl: string } | null>(null);
+  const [gifDraft, setGifDraft] = useState<{ mediaUrl: string; previewUrl: string; type: "gif" } | null>(null);
+  const [gifOpen, setGifOpen] = useState(false);
+  const [gifQuery, setGifQuery] = useState("");
+  const [gifResults, setGifResults] = useState<GifResult[]>([]);
   const [q, setQ] = useState("");
   const [results, setResults] = useState<PublicUser[]>([]);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
 
   const refreshConvos = useCallback(async () => {
     if (!token) return;
@@ -87,19 +93,52 @@ function MessagesInner() {
     return () => clearTimeout(t);
   }, [q, token]);
 
+  useEffect(() => {
+    if (!token || !gifOpen) return;
+    const t = setTimeout(async () => {
+      if (!gifQuery.trim()) {
+        setGifResults([]);
+        return;
+      }
+      try {
+        const { gifs } = await api.searchGifs(token, gifQuery.trim());
+        setGifResults(gifs);
+      } catch {
+        // ignore GIF search errors
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [gifQuery, gifOpen, token]);
+
   async function send() {
     if (!token || !active) return;
     const body = draft.trim();
-    if (!body) return;
+    if (!body && !mediaDraft && !gifDraft) return;
     setDraft("");
     try {
-      const { message } = await api.sendMessage(token, active.id, body);
+      const { message } = await api.sendMessage(token, active.id, {
+        body,
+        mediaBase64: mediaDraft?.base64,
+        mediaUrl: gifDraft?.mediaUrl,
+        mediaType: gifDraft?.type,
+      });
       setMessages((prev) => [...prev, message]);
+      if (mediaDraft?.previewUrl) URL.revokeObjectURL(mediaDraft.previewUrl);
+      setMediaDraft(null);
+      setGifDraft(null);
       refreshConvos();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Message failed to send.");
       setDraft(body);
     }
+  }
+
+  function previewText(m: Message) {
+    if (m.body) return `${m.mine ? "You: " : ""}${m.body}`;
+    if (m.media?.type === "video") return `${m.mine ? "You: " : ""}🎬 Video`;
+    if (m.media?.type === "gif") return `${m.mine ? "You: " : ""}✨ GIF`;
+    if (m.media?.type === "image") return `${m.mine ? "You: " : ""}📷 Photo`;
+    return "";
   }
 
   return (
@@ -130,8 +169,8 @@ function MessagesInner() {
                 >
                   <UserAvatar user={u} size={40} />
                   <span>
-                    <span className="block text-sm font-bold text-white">{u.name}</span>
-                    <span className="block text-xs text-zinc-500">@{u.handle}</span>
+                    <span className="block text-sm font-bold text-white">@{u.handle}</span>
+                    <span className="block text-xs text-zinc-500">{u.bio || "One Collab creator"}</span>
                   </span>
                 </button>
               ))}
@@ -149,11 +188,8 @@ function MessagesInner() {
                   >
                     <UserAvatar user={c.user} size={40} />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-bold text-white">{c.user.name}</span>
-                      <span className="block truncate text-xs text-zinc-500">
-                        {c.lastMessage.mine ? "You: " : ""}
-                        {c.lastMessage.body}
-                      </span>
+                      <span className="block text-sm font-bold text-white">@{c.user.handle}</span>
+                      <span className="block truncate text-xs text-zinc-500">{previewText(c.lastMessage)}</span>
                     </span>
                   </button>
                 ))}
@@ -173,7 +209,7 @@ function MessagesInner() {
               <>
                 <div className="flex items-center gap-3 border-b border-white/10 px-5 py-3">
                   <UserAvatar user={active} size={34} />
-                  <p className="font-bold text-white">{active.name}</p>
+                  <p className="font-bold text-white">@{active.handle}</p>
                 </div>
                 <div className="flex-1 space-y-2 overflow-y-auto p-5">
                   {messages.map((m) => (
@@ -196,17 +232,120 @@ function MessagesInner() {
                           </span>
                         </span>
                       )}
+                      {m.media?.type === "video" && (
+                        <video src={absUrl(m.media.url) ?? ""} controls className="mb-1.5 max-h-72 w-56 rounded-lg bg-black object-cover" />
+                      )}
+                      {(m.media?.type === "image" || m.media?.type === "gif") && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={absUrl(m.media.url) ?? ""} alt="Attachment" className="mb-1.5 max-h-72 w-56 rounded-lg object-cover" />
+                      )}
                       {m.body}
                     </div>
                   ))}
                   <div ref={bottomRef} />
                 </div>
+                {mediaDraft && (
+                  <div className="flex items-center gap-2 border-t border-white/10 px-4 py-2">
+                    {mediaDraft.type === "video" ? (
+                      <span className="text-xs text-zinc-300">🎬 Video ready to send</span>
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={mediaDraft.previewUrl} alt="Draft attachment" className="h-12 w-12 rounded-lg object-cover" />
+                    )}
+                    <button
+                      onClick={() => {
+                        URL.revokeObjectURL(mediaDraft.previewUrl);
+                        setMediaDraft(null);
+                      }}
+                      className="text-xs font-bold text-emerald-300 hover:text-emerald-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+                {gifDraft && (
+                  <div className="flex items-center gap-2 border-t border-white/10 px-4 py-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={gifDraft.previewUrl} alt="GIF draft" className="h-12 w-12 rounded-lg object-cover" />
+                    <span className="text-xs text-zinc-300">✨ GIF ready to send</span>
+                    <button
+                      onClick={() => setGifDraft(null)}
+                      className="text-xs font-bold text-emerald-300 hover:text-emerald-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+                {gifOpen && (
+                  <div className="border-t border-white/10 p-4">
+                    <input
+                      value={gifQuery}
+                      onChange={(e) => setGifQuery(e.target.value)}
+                      placeholder="Search GIFs…"
+                      className="mb-2 w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+                    />
+                    <div className="grid max-h-56 grid-cols-3 gap-2 overflow-y-auto">
+                      {gifResults.map((g) => (
+                        <button
+                          key={g.id}
+                          onClick={() => {
+                            setMediaDraft(null);
+                            setGifDraft({ mediaUrl: g.url, previewUrl: g.previewUrl, type: "gif" });
+                            setGifOpen(false);
+                          }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={g.previewUrl} alt="" className="h-24 w-full rounded-lg object-cover" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="flex gap-2 border-t border-white/10 p-4">
+                  <input
+                    ref={mediaInputRef}
+                    type="file"
+                    accept="image/*,video/mp4,video/quicktime,video/webm"
+                    hidden
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      try {
+                        const base64 = await fileToBase64(file);
+                        const type = file.type.startsWith("video/")
+                          ? "video"
+                          : file.type === "image/gif"
+                          ? "gif"
+                          : "image";
+                        setGifDraft(null);
+                        setMediaDraft({ base64, type, previewUrl: URL.createObjectURL(file) });
+                      } catch {
+                        setError("Could not load attachment.");
+                      }
+                    }}
+                  />
+                  <button
+                    onClick={() => mediaInputRef.current?.click()}
+                    className="rounded-xl border border-white/15 px-3 py-2.5 text-zinc-200 transition hover:bg-white/5"
+                  >
+                    +
+                  </button>
+                  <button
+                    onClick={() => setGifOpen((v) => !v)}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                      gifOpen
+                        ? "border-emerald-400 bg-emerald-400/15 text-emerald-300"
+                        : "border-white/15 text-zinc-200 hover:bg-white/5"
+                    }`}
+                  >
+                    GIF
+                  </button>
                   <input
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && send()}
-                    placeholder={`Message ${active.name.split(" ")[0]}…`}
+                    placeholder={`Message @${active.handle}…`}
                     className="flex-1 rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
                   />
                   <button

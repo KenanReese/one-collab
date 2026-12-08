@@ -173,7 +173,7 @@ function CollabsInner() {
                   <div>
                     <h2 className="text-xl font-semibold text-white">{c.title}</h2>
                     <p className="mt-1 text-sm text-zinc-400">
-                      {c.role === "payer" ? `You → ${c.payee.name}` : `${c.payer.name} → You`} ·{" "}
+                      {c.role === "payer" ? `You → @${c.payee.handle}` : `@${c.payer.handle} → You`} ·{" "}
                       {new Date(c.scheduledAt).toLocaleString()} {c.location && `· ${c.location}`}
                     </p>
                   </div>
@@ -243,13 +243,13 @@ function CollabsInner() {
                             onClick={() => run(() => api.resolveDispute(token!, c.id, "refund"))}
                             className="rounded-lg border border-white/15 px-4 py-2 text-zinc-200 transition hover:bg-white/5"
                           >
-                            Refund {c.payer.name}
+                            Refund @{c.payer.handle}
                           </button>
                           <button
                             onClick={() => run(() => api.resolveDispute(token!, c.id, "release"))}
                             className="rounded-lg bg-emerald-400 px-4 py-2 font-semibold text-zinc-950 transition hover:bg-emerald-300"
                           >
-                            Release to {c.payee.name}
+                            Release to @{c.payee.handle}
                           </button>
                         </>
                       )}

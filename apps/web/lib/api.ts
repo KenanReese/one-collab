@@ -31,6 +31,7 @@ export type ReactionSummary = {
 export type Post = {
   id: string;
   imageUrl: string;
+  mediaType: "image" | "video";
   caption: string;
   overlays: PostOverlays;
   createdAt: string;
@@ -67,6 +68,7 @@ export type Message = {
   recipientId: string;
   body: string;
   mine: boolean;
+  media?: { url: string; type: "image" | "video" | "gif" } | null;
   story?: { id: string; mediaUrl: string; mediaType: "image" | "video" } | null;
   createdAt: string;
 };
@@ -129,6 +131,8 @@ export type Track = {
   durationMs?: number | null;
 };
 
+export type GifResult = { id: string; url: string; previewUrl: string };
+
 export type Story = {
   id: string;
   mediaUrl: string;
@@ -167,8 +171,8 @@ export type Collab = {
   location: string;
   status: "proposed" | "accepted" | "funded" | "completed" | "cancelled" | "disputed";
   role: "payer" | "payee";
-  payer: { id: string; name: string; email: string };
-  payee: { id: string; name: string; email: string };
+  payer: { id: string; name: string; handle: string; email: string };
+  payee: { id: string; name: string; handle: string; email: string };
   checkins: { payer: string | null; payee: string | null };
   myCheckinToken: string | null;
   payment: {
@@ -259,6 +263,14 @@ export type AdminUser = {
   createdAt: string;
 };
 
+export type WalletTransaction = {
+  id: string;
+  type: "add" | "withdraw";
+  amountCents: number;
+  note: string;
+  createdAt: string;
+};
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -295,8 +307,16 @@ export const api = {
   login: (body: { email: string; password: string }) =>
     request<{ token: string; user: User }>("/api/auth/login", { method: "POST", body }),
   me: (token: string) => request<{ user: User }>("/api/users/me", { token }),
-  updateMe: (token: string, body: { bio?: string; name?: string; avatarBase64?: string }) =>
+  updateMe: (token: string, body: { bio?: string; name?: string; handle?: string; avatarBase64?: string }) =>
     request<{ user: User }>("/api/users/me", { method: "PATCH", token, body }),
+  changePassword: (token: string, body: { currentPassword: string; newPassword: string }) =>
+    request<{ ok: boolean }>("/api/users/me/password", { method: "POST", token, body }),
+  walletAdd: (token: string, amountCents: number) =>
+    request<{ user: User }>("/api/wallet/add", { method: "POST", token, body: { amountCents } }),
+  walletWithdraw: (token: string, amountCents: number) =>
+    request<{ user: User }>("/api/wallet/withdraw", { method: "POST", token, body: { amountCents } }),
+  walletTransactions: (token: string, limit = 100) =>
+    request<{ transactions: WalletTransaction[] }>(`/api/wallet/transactions?limit=${limit}`, { token }),
   searchUsers: (token: string, q: string) =>
     request<{ users: PublicUser[] }>(`/api/users/search?q=${encodeURIComponent(q)}`, { token }),
 
@@ -337,6 +357,8 @@ export const api = {
   ) => request<{ story: Story }>("/api/stories", { method: "POST", token, body }),
   searchMusic: (token: string, q: string) =>
     request<{ tracks: Track[] }>(`/api/music/search?q=${encodeURIComponent(q)}`, { token }),
+  searchGifs: (token: string, q: string) =>
+    request<{ gifs: GifResult[] }>(`/api/gifs/search?q=${encodeURIComponent(q)}`, { token }),
   deleteStory: (token: string, id: string) =>
     request<{ ok: boolean }>(`/api/stories/${id}`, { method: "DELETE", token }),
   viewStory: (token: string, id: string) =>
@@ -349,8 +371,12 @@ export const api = {
   // messages
   conversations: (token: string) => request<{ conversations: Conversation[] }>("/api/messages", { token }),
   thread: (token: string, userId: string) => request<{ messages: Message[] }>(`/api/messages/${userId}`, { token }),
-  sendMessage: (token: string, userId: string, body: string) =>
-    request<{ message: Message }>(`/api/messages/${userId}`, { method: "POST", token, body: { body } }),
+  sendMessage: (
+    token: string,
+    userId: string,
+    payload: { body?: string; mediaBase64?: string; mediaUrl?: string; mediaType?: "image" | "video" | "gif" }
+  ) =>
+    request<{ message: Message }>(`/api/messages/${userId}`, { method: "POST", token, body: payload }),
 
   // events & tickets
   events: (token: string) => request<{ events: OCEvent[] }>("/api/events", { token }),

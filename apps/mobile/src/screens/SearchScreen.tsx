@@ -67,10 +67,9 @@ export function SearchScreen({
           <Pressable style={styles.row} onPress={() => onOpenProfile(item)}>
             <Avatar user={item} size={46} />
             <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.name}>{item.name}</Text>
+              <Text style={styles.name}>@{item.handle}</Text>
               <Text style={styles.sub} numberOfLines={1}>
-                @{item.handle}
-                {item.bio ? ` · ${item.bio}` : ""}
+                {item.bio || "One Collab creator"}
               </Text>
             </View>
           </Pressable>

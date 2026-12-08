@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { absUrl, api, fileToBase64, money, type Profile, type StorySticker, type TextLayer } from "@/lib/api";
+import { absUrl, api, fileToBase64, money, session, type Profile, type StorySticker, type TextLayer } from "@/lib/api";
 import { AppShell, ErrorNote, Spinner, UserAvatar, useAuth } from "@/components/app-shell";
 import {
   OVERLAY_EMOJIS,
@@ -10,10 +12,15 @@ import {
 } from "@/components/overlay-tools";
 
 export default function MyProfilePage() {
+  const router = useRouter();
   const { user, token, loading, refresh: refreshMe } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bio, setBio] = useState("");
+  const [publicUsername, setPublicUsername] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newPost, setNewPost] = useState<{ image: string; caption: string } | null>(null);
@@ -30,6 +37,7 @@ export default function MyProfilePage() {
       const p = await api.profile(token, user.id);
       setProfile(p);
       setBio(p.user.bio);
+      setPublicUsername((p.user.handle ?? "").replace(/^@+/, ""));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load your profile.");
     }
@@ -64,6 +72,52 @@ export default function MyProfilePage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveSettings() {
+    if (!token) return;
+    setBusy(true);
+    try {
+      await api.updateMe(token, {
+        handle: publicUsername.trim().replace(/^@+/, ""),
+        bio: bio.trim().slice(0, 300),
+      });
+      setSettingsOpen(false);
+      await Promise.all([refresh(), refreshMe()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your settings.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetPassword() {
+    if (!token) return;
+    setBusy(true);
+    try {
+      await api.changePassword(token, { currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      window.alert("Password updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reset your password.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openSettings() {
+    if (!profile) return;
+    setPublicUsername((profile.user.handle ?? "").replace(/^@+/, ""));
+    setBio(profile.user.bio ?? "");
+    setCurrentPassword("");
+    setNewPassword("");
+    setSettingsOpen(true);
+  }
+
+  function logout() {
+    session.clear();
+    router.push("/");
   }
 
   async function sharePost() {
@@ -137,8 +191,20 @@ export default function MyProfilePage() {
             </div>
           </div>
 
-          <h1 className="mt-5 text-2xl font-bold text-white">{profile.user.name}</h1>
-          <p className="text-zinc-500">@{profile.user.handle}</p>
+          <div className="mt-5 flex items-center gap-2">
+            <h1 className="text-2xl font-bold text-white">@{profile.user.handle}</h1>
+            <button
+              onClick={openSettings}
+              aria-label="Open settings"
+              title="Settings"
+              className="grid h-9 w-9 place-items-center rounded-full border border-white/15 text-zinc-300 transition hover:bg-white/5 hover:text-white"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7Z" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.4-1.7 1.7 1.7 0 0 0-1.3.2 1.7 1.7 0 0 0-.6.5l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2.9a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.7-1.4 1.7 1.7 0 0 0-.2-1.3 1.7 1.7 0 0 0-.5-.6l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V2.9a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1.4 1.7 1.7 1.7 0 0 0 1.3-.2 1.7 1.7 0 0 0 .6-.5l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.7 1.4Z" />
+              </svg>
+            </button>
+          </div>
 
           {editing ? (
             <div className="mt-4 space-y-3">
@@ -174,10 +240,11 @@ export default function MyProfilePage() {
             </>
           )}
 
-          <div className="mt-6 rounded-2xl border border-white/10 bg-white/5 p-5">
+          <Link href="/app/wallet" className="mt-6 block rounded-2xl border border-white/10 bg-white/5 p-5 transition hover:border-emerald-400/40 hover:bg-white/10">
             <p className="text-sm text-zinc-500">OC wallet</p>
             <p className="text-2xl font-black text-emerald-400">{money(user?.balanceCents ?? 0)}</p>
-          </div>
+            <p className="mt-2 text-xs font-semibold text-emerald-300">Tap to open wallet →</p>
+          </Link>
 
           <button
             onClick={() => postInput.current?.click()}
@@ -200,8 +267,12 @@ export default function MyProfilePage() {
           <div className="mt-6 grid grid-cols-3 gap-1.5">
             {profile.posts.map((p) => (
               <button key={p.id} onClick={() => deletePost(p.id)} title="Click to delete" className="group relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={absUrl(p.imageUrl) ?? ""} alt={p.caption} className="aspect-square w-full rounded-md object-cover" />
+                {p.mediaType === "video" ? (
+                  <video src={absUrl(p.imageUrl) ?? undefined} className="aspect-square w-full rounded-md object-cover" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={absUrl(p.imageUrl) ?? ""} alt={p.caption} className="aspect-square w-full rounded-md object-cover" />
+                )}
                 <span className="absolute inset-0 grid place-items-center rounded-md bg-black/60 text-xs font-bold text-red-300 opacity-0 transition group-hover:opacity-100">
                   Delete
                 </span>
@@ -305,6 +376,91 @@ export default function MyProfilePage() {
                 setEditingText(null);
               }}
             />
+          )}
+
+          {settingsOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6">
+              <div className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900 p-6">
+                <h3 className="text-lg font-bold text-white">Settings</h3>
+                <div className="mt-4 space-y-3">
+                  <label className="block">
+                    <span className="mb-1 block text-sm text-zinc-300">Public username</span>
+                    <input
+                      value={publicUsername}
+                      onChange={(e) =>
+                        setPublicUsername(e.target.value.replace(/\s+/g, "").toLowerCase().replace(/^@+/, ""))
+                      }
+                      placeholder="your.public-name"
+                      className="w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-sm text-zinc-300">Bio</span>
+                    <textarea
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      rows={3}
+                      placeholder="Tell clients what you do…"
+                      className="w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+                    />
+                  </label>
+                  <p className="text-xs text-zinc-500">Shown as @{publicUsername || "username"} and never as your email.</p>
+                  <div className="flex gap-3">
+                    <button
+                      onClick={saveSettings}
+                      disabled={busy}
+                      className="flex-1 rounded-xl bg-emerald-400 py-2.5 font-bold text-zinc-950 transition hover:bg-emerald-300 disabled:opacity-50"
+                    >
+                      Save profile
+                    </button>
+                    <button
+                      onClick={() => setSettingsOpen(false)}
+                      className="rounded-xl border border-white/15 px-6 py-2.5 text-zinc-300 transition hover:bg-white/5"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+
+                <div className="my-5 border-t border-white/10" />
+
+                <div className="space-y-3">
+                  <label className="block">
+                    <span className="mb-1 block text-sm text-zinc-300">Current password</span>
+                    <input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Enter current password"
+                      className="w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-sm text-zinc-300">New password</span>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 8 characters"
+                      className="w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
+                    />
+                  </label>
+                  <button
+                    onClick={resetPassword}
+                    disabled={busy}
+                    className="w-full rounded-xl border border-white/15 py-2.5 text-zinc-200 transition hover:bg-white/5 disabled:opacity-50"
+                  >
+                    Reset password
+                  </button>
+                  <button
+                    onClick={logout}
+                    className="w-full rounded-xl bg-red-500/90 py-2.5 font-bold text-white transition hover:bg-red-400"
+                  >
+                    Log out
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}

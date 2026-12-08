@@ -152,8 +152,8 @@ function HeaderSearch({ token }: { token: string | null }) {
             >
               <UserAvatar user={u} size={34} />
               <span className="min-w-0">
-                <span className="block truncate text-sm font-bold text-white">{u.name}</span>
-                <span className="block truncate text-xs text-zinc-500">@{u.handle}</span>
+                <span className="block truncate text-sm font-bold text-white">@{u.handle}</span>
+                <span className="block truncate text-xs text-zinc-500">{u.bio || "One Collab creator"}</span>
               </span>
             </button>
           ))}
@@ -209,9 +209,19 @@ export function AppShell({ user, children }: { user: User | null; children: Reac
             )}
           </nav>
           <div className="flex items-center gap-3">
+            <Link
+              href="/app/create"
+              aria-label="Create post"
+              title="Create post"
+              className="grid h-9 w-9 place-items-center rounded-full bg-emerald-400 text-zinc-950 transition hover:bg-emerald-300"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </Link>
             <HeaderSearch token={session.token} />
             {user && (
-              <Link href="/app/profile" title={user.name}>
+              <Link href="/app/profile" title={`@${user.handle}`}>
                 <span className="block rounded-full border-2 border-emerald-400/70 p-0.5">
                   <UserAvatar user={user} size={32} />
                 </span>

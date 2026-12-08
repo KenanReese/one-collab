@@ -13,5 +13,8 @@
     "mobile": "npm run start -w @oc/mobile",
     "test:api": "npm run test -w @oc/api",
     "build:web": "npm run build -w @oc/web"
+  },
+  "dependencies": {
+    "mongodb": "^7.10.0"
   }
 }

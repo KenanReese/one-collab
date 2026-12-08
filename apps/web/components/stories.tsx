@@ -185,7 +185,7 @@ export function StoriesRow({ token, me }: { token: string; me: User }) {
               <UserAvatar user={g.user} size={54} />
             </span>
             <span className="w-full truncate text-center text-xs text-zinc-500">
-              {g.user.id === me.id ? "You" : g.user.name.split(" ")[0]}
+              {g.user.id === me.id ? "You" : `@${g.user.handle}`}
             </span>
           </button>
         ))}
@@ -516,7 +516,7 @@ function StoryViewer({
         {/* header */}
         <div className="absolute left-3 right-3 top-6 flex items-center gap-2">
           <UserAvatar user={group.user} size={32} />
-          <span className="flex-1 text-sm font-bold text-white drop-shadow">{group.user.name}</span>
+          <span className="flex-1 text-sm font-bold text-white drop-shadow">@{group.user.handle}</span>
           {story.mine && (
             <button onClick={remove} className="rounded px-2 py-1 text-xs font-bold text-red-300">
               Delete
@@ -569,7 +569,7 @@ function StoryViewer({
                 onKeyDown={(e) => e.key === "Enter" && sendReply()}
                 onFocus={() => setPaused(true)}
                 onBlur={() => setPaused(false)}
-                placeholder={sent ? "Sent 💬" : `Reply to ${group.user.name.split(" ")[0]}…`}
+                placeholder={sent ? "Sent 💬" : `Reply to @${group.user.handle}…`}
                 className="flex-1 rounded-full border border-white/30 bg-black/60 px-4 py-2 text-sm text-white placeholder-white/60 outline-none focus:border-emerald-400"
               />
               <button
@@ -596,7 +596,7 @@ function StoryViewer({
               {viewers?.map((v) => (
                 <div key={v.user.id} className="flex items-center gap-3 border-b border-white/5 py-2">
                   <UserAvatar user={v.user} size={32} />
-                  <span className="flex-1 text-sm font-bold text-white">{v.user.name}</span>
+                  <span className="flex-1 text-sm font-bold text-white">@{v.user.handle}</span>
                   <span className="text-xs text-zinc-500">
                     {new Date(v.viewedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
                   </span>

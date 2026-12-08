@@ -277,7 +277,7 @@ export function TicketScanScreen({
           {lastIn && (
             <Card style={{ borderColor: colors.accent, marginBottom: 10 }}>
               <Text style={{ color: colors.accent, fontSize: 16, fontWeight: "800" }}>
-                ✓ {lastIn.name} is in
+                ✓ @{lastIn.handle} is in
               </Text>
             </Card>
           )}

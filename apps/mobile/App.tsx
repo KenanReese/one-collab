@@ -7,21 +7,21 @@ import { Ionicons } from "@expo/vector-icons";
 import { api, session, type Collab, type OCEvent, type PaymentsConfig, type PublicUser, type User } from "./src/api";
 import { registerForPush } from "./src/notifications";
 import { colors } from "./src/theme";
-import { Avatar } from "./src/components";
+import { Avatar, OCLogo } from "./src/components";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { NewCollabScreen } from "./src/screens/NewCollabScreen";
 import { CollabDetailScreen } from "./src/screens/CollabDetailScreen";
 import { ScanScreen } from "./src/screens/ScanScreen";
 import { FeedScreen } from "./src/screens/FeedScreen";
-import { CalendarScreen } from "./src/screens/CalendarScreen";
 import { MessagesScreen, ChatScreen } from "./src/screens/MessagesScreen";
 import { ProfileScreen, UserProfileScreen } from "./src/screens/ProfileScreen";
 import { CreateEventScreen, TicketScanScreen } from "./src/screens/EventScreens";
 import { CreateScreen } from "./src/screens/CreateScreen";
 import { SearchScreen } from "./src/screens/SearchScreen";
+import { WalletScreen, WalletTransactionsScreen } from "./src/screens/WalletScreens";
 
-type Tab = "feed" | "calendar" | "collabs" | "messages";
+type Tab = "feed" | "wallet" | "collabs" | "messages";
 
 type Overlay =
   | { name: "detail"; collabId: string }
@@ -30,6 +30,7 @@ type Overlay =
   | { name: "chat"; user: PublicUser }
   | { name: "user"; userId: string }
   | { name: "profile" }
+  | { name: "walletTransactions" }
   | { name: "create" }
   | { name: "search" }
   | { name: "createEvent" }
@@ -39,7 +40,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 
 const TABS: { key: Tab; label: string; icon: IconName; iconActive: IconName }[] = [
   { key: "feed", label: "Feed", icon: "home-outline", iconActive: "home" },
-  { key: "calendar", label: "Schedule", icon: "calendar-outline", iconActive: "calendar" },
+  { key: "wallet", label: "Wallet", icon: "wallet-outline", iconActive: "wallet" },
   { key: "collabs", label: "Collabs", icon: "briefcase-outline", iconActive: "briefcase" },
   { key: "messages", label: "Chat", icon: "chatbubble-outline", iconActive: "chatbubble" },
 ];
@@ -60,6 +61,7 @@ function Root() {
   const [tab, setTab] = useState<Tab>("feed");
   const [stack, setStack] = useState<Overlay[]>([]);
   const [payConfig, setPayConfig] = useState<PaymentsConfig | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
 
   const push = useCallback((o: Overlay) => setStack((s) => [...s, o]), []);
   const pop = useCallback(() => setStack((s) => s.slice(0, -1)), []);
@@ -92,6 +94,24 @@ function Root() {
       api.me(token).then(({ user }) => setMe(user)).catch(() => {});
     }
   }, [token, atRoot]);
+
+  const refreshUnreadChats = useCallback(async () => {
+    if (!token) return;
+    try {
+      const { conversations } = await api.conversations(token);
+      setUnreadChatCount(
+        conversations.reduce((sum, c) => sum + Math.max(0, c.unreadCount ?? 0), 0)
+      );
+    } catch {
+      // ignore badge refresh errors
+    }
+  }, [token]);
+
+  useEffect(() => {
+    refreshUnreadChats();
+    const timer = setInterval(refreshUnreadChats, 5000);
+    return () => clearInterval(timer);
+  }, [refreshUnreadChats]);
 
   const signedOut = useCallback(() => {
     setToken(null);
@@ -162,7 +182,19 @@ function Root() {
         />
       )}
       {top.name === "profile" && (
-        <ProfileScreen token={token} me={me} onSignedOut={signedOut} onBack={pop} />
+        <ProfileScreen
+          token={token}
+          me={me}
+          onSignedOut={signedOut}
+          onBack={pop}
+          onOpenWallet={() => {
+            setTab("wallet");
+            pop();
+          }}
+        />
+      )}
+      {top.name === "walletTransactions" && (
+        <WalletTransactionsScreen token={token} onBack={pop} />
       )}
       {top.name === "create" && (
         <CreateScreen
@@ -196,8 +228,13 @@ function Root() {
           onScanTickets={(event) => push({ name: "ticketScan", event })}
         />
       )}
-      {tab === "calendar" && (
-        <CalendarScreen token={token} onOpenCollab={(collabId) => push({ name: "detail", collabId })} />
+      {tab === "wallet" && (
+        <WalletScreen
+          token={token}
+          me={me}
+          onUserUpdated={setMe}
+          onOpenTransactions={() => push({ name: "walletTransactions" })}
+        />
       )}
       {tab === "collabs" && (
         <HomeScreen
@@ -220,21 +257,36 @@ function Root() {
 
       {/* Header: search + avatar → my profile */}
       {!top && (
-        <View style={[styles.headerActions, { top: Math.max(insets.top, 24) + 16 }]}>
-          <Pressable style={styles.searchBtn} onPress={() => push({ name: "search" })}>
-            <Ionicons name="search" size={20} color={colors.text} />
-          </Pressable>
-          <Pressable style={styles.avatarBtn} onPress={() => push({ name: "profile" })}>
-            <Avatar user={me} size={38} />
-          </Pressable>
-        </View>
+        <>
+          <View style={[styles.headerBrand, { top: Math.max(insets.top, 24) + 16 }]}>
+            <OCLogo size={36} />
+            <Text style={styles.headerBrandText}>One Collab</Text>
+          </View>
+          <View style={[styles.headerActions, { top: Math.max(insets.top, 24) + 16 }]}>
+            <Pressable style={styles.searchBtn} onPress={() => push({ name: "search" })}>
+              <Ionicons name="search" size={20} color={colors.text} />
+            </Pressable>
+            <Pressable style={styles.avatarBtn} onPress={() => push({ name: "profile" })}>
+              <Avatar user={me} size={38} />
+            </Pressable>
+          </View>
+        </>
       )}
 
       {/* Tab bar with center create button */}
       {!top && (
         <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 14) + 6 }]}>
           {TABS.slice(0, 2).map((t) => (
-            <TabButton key={t.key} t={t} active={tab === t.key} onPress={() => setTab(t.key)} />
+            <TabButton
+              key={t.key}
+              t={t}
+              active={tab === t.key}
+              onPress={() => {
+                setTab(t.key);
+                if (t.key === "messages") refreshUnreadChats();
+              }}
+              badge={t.key === "messages" ? unreadChatCount : 0}
+            />
           ))}
           <View style={styles.tabBtn}>
             <Pressable style={styles.plusBtn} onPress={() => push({ name: "create" })}>
@@ -242,7 +294,16 @@ function Root() {
             </Pressable>
           </View>
           {TABS.slice(2).map((t) => (
-            <TabButton key={t.key} t={t} active={tab === t.key} onPress={() => setTab(t.key)} />
+            <TabButton
+              key={t.key}
+              t={t}
+              active={tab === t.key}
+              onPress={() => {
+                setTab(t.key);
+                if (t.key === "messages") refreshUnreadChats();
+              }}
+              badge={t.key === "messages" ? unreadChatCount : 0}
+            />
           ))}
         </View>
       )}
@@ -263,14 +324,23 @@ function TabButton({
   t,
   active,
   onPress,
+  badge = 0,
 }: {
   t: (typeof TABS)[number];
   active: boolean;
   onPress: () => void;
+  badge?: number;
 }) {
   return (
     <Pressable style={styles.tabBtn} onPress={onPress}>
-      <Ionicons name={active ? t.iconActive : t.icon} size={23} color={active ? colors.accent : colors.muted} />
+      <View>
+        <Ionicons name={active ? t.iconActive : t.icon} size={23} color={active ? colors.accent : colors.muted} />
+        {badge > 0 && (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{badge > 99 ? "99+" : String(badge)}</Text>
+          </View>
+        )}
+      </View>
       <Text style={[styles.tabLabel, active && { color: colors.accent }]}>{t.label}</Text>
     </Pressable>
   );
@@ -285,6 +355,8 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: 16,
   },
+  headerBrand: { alignItems: "center", flexDirection: "row", gap: 8, left: 16, position: "absolute" },
+  headerBrandText: { color: colors.text, fontSize: 18, fontWeight: "800" },
   searchBtn: {
     alignItems: "center",
     backgroundColor: "rgba(24,24,27,0.9)",
@@ -315,6 +387,17 @@ const styles = StyleSheet.create({
   },
   tabBtn: { alignItems: "center", flex: 1, justifyContent: "flex-end" },
   tabLabel: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  badge: {
+    alignItems: "center",
+    backgroundColor: "#ef4444",
+    borderRadius: 9,
+    minWidth: 18,
+    paddingHorizontal: 4,
+    position: "absolute",
+    right: -10,
+    top: -6,
+  },
+  badgeText: { color: "#fff", fontSize: 10, fontWeight: "800" },
   plusBtn: {
     alignItems: "center",
     backgroundColor: colors.accent,

@@ -173,7 +173,7 @@ export function CollabDetailScreen({
         <StatusChip status={collab.status} />
       </View>
       <Text style={styles.sub}>
-        {collab.role === "payer" ? `You are booking ${other.name}` : `${other.name} is booking you`}
+        {collab.role === "payer" ? `You are booking @${other.handle}` : `@${other.handle} is booking you`}
       </Text>
 
       <Card style={{ marginTop: 16 }}>
@@ -205,13 +205,13 @@ export function CollabDetailScreen({
           </>
         )}
         {collab.status === "proposed" && collab.role === "payer" && (
-          <Text style={styles.hint}>Waiting for {other.name} to accept…</Text>
+          <Text style={styles.hint}>Waiting for @{other.handle} to accept…</Text>
         )}
         {collab.status === "accepted" && collab.role === "payer" && (
           <Button title={`Lock ${money(collab.amountCents)} deposit`} onPress={fund} busy={busy} />
         )}
         {collab.status === "accepted" && collab.role === "payee" && (
-          <Text style={styles.hint}>Waiting for {other.name} to lock the deposit…</Text>
+          <Text style={styles.hint}>Waiting for @{other.handle} to lock the deposit…</Text>
         )}
 
         {collab.status === "funded" && (
@@ -221,12 +221,12 @@ export function CollabDetailScreen({
               {iCheckedIn && theyCheckedIn
                 ? "Both checked in!"
                 : iCheckedIn
-                ? `You're checked in. Waiting on ${other.name} to scan your QR.`
-                : `Scan ${other.name}'s QR code — and have them scan yours. When both land, the payment releases instantly.`}
+                ? `You're checked in. Waiting on @${other.handle} to scan your QR.`
+                : `Scan @${other.handle}'s QR code — and have them scan yours. When both land, the payment releases instantly.`}
             </Text>
             <View style={{ gap: 10, marginTop: 14 }}>
               {!theyCheckedIn && <Button title="Show my QR code" onPress={() => setShowQr(true)} variant="secondary" />}
-              {!iCheckedIn && <Button title={`Scan ${other.name}'s QR`} onPress={() => onScan(collab)} />}
+              {!iCheckedIn && <Button title={`Scan @${other.handle}'s QR`} onPress={() => onScan(collab)} />}
             </View>
           </Card>
         )}
@@ -236,7 +236,7 @@ export function CollabDetailScreen({
             <Text style={styles.checkinTitle}>Collab completed 🎉</Text>
             <Text style={styles.hint}>
               Both parties were present. {money(collab.amountCents - (collab.payment.feeCents ?? 0))} was released to{" "}
-              {collab.payee.name}
+              @{collab.payee.handle}
               {collab.payment.releasedAt ? ` on ${new Date(collab.payment.releasedAt).toLocaleString()}` : ""}.
             </Text>
           </Card>
@@ -249,7 +249,7 @@ export function CollabDetailScreen({
             <Text style={styles.hint}>
               {collab.dispute.openedBy === (collab.role === "payer" ? collab.payer.id : collab.payee.id)
                 ? "You reported:"
-                : `${other.name} reported:`}{" "}
+                : `@${other.handle} reported:`}{" "}
               “{collab.dispute.reason}”
             </Text>
             <Text style={[styles.hint, { marginTop: 8 }]}>
@@ -262,13 +262,13 @@ export function CollabDetailScreen({
                 <>
                   <Text style={styles.hint}>Resolve it by choosing where the money goes:</Text>
                   <Button
-                    title={`Refund ${collab.payer.name} (money back)`}
+                    title={`Refund @${collab.payer.handle} (money back)`}
                     onPress={() => resolveDispute("refund")}
                     variant="secondary"
                     busy={busy}
                   />
                   <Button
-                    title={`Release payment to ${collab.payee.name}`}
+                    title={`Release payment to @${collab.payee.handle}`}
                     onPress={() => resolveDispute("release")}
                     busy={busy}
                   />
@@ -281,7 +281,7 @@ export function CollabDetailScreen({
         {collab.status === "cancelled" && collab.dispute?.resolution === "refund" && (
           <Card>
             <Text style={styles.checkinTitle}>Dispute resolved</Text>
-            <Text style={styles.hint}>The deposit was refunded to {collab.payer.name}.</Text>
+            <Text style={styles.hint}>The deposit was refunded to @{collab.payer.handle}.</Text>
           </Card>
         )}
 
@@ -333,7 +333,7 @@ export function CollabDetailScreen({
           <View style={styles.modalCard}>
             <Text style={styles.checkinTitle}>Your check-in code</Text>
             <Text style={[styles.hint, { textAlign: "center" }]}>
-              Have {other.name} scan this inside their One Collab app.
+              Have @{other.handle} scan this inside their One Collab app.
             </Text>
             <View style={styles.qrBox}>
               <QRCode value={qrPayload} size={220} backgroundColor="#ffffff" color="#09090b" />

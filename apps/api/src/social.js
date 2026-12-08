@@ -8,6 +8,7 @@ import { httpError, publicUser, getUser } from "./store.js";
 export const UPLOADS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "uploads");
 
 const UUID_RE = /^[0-9a-f-]{36}$/i;
+const HANDLE_RE = /^[a-z0-9._]{3,24}$/;
 
 function userRow(row) {
   return publicUser({
@@ -36,7 +37,9 @@ export function saveMedia(mediaBase64, { allowVideo = true } = {}) {
   if (!mediaBase64 || typeof mediaBase64 !== "string") {
     throw httpError(400, "media data is required.");
   }
-  const match = mediaBase64.match(/^data:(image\/(?:png|jpe?g|webp)|video\/(?:mp4|quicktime|webm));base64,(.+)$/s);
+  const match = mediaBase64.match(
+    /^data:(image\/(?:png|jpe?g|webp|gif)|video\/(?:mp4|quicktime|webm));base64,(.+)$/s
+  );
   const mime = match ? match[1] : "image/jpeg";
   const isVideo = mime.startsWith("video/");
   if (isVideo && !allowVideo) throw httpError(400, "Only images are allowed here.");
@@ -46,6 +49,8 @@ export function saveMedia(mediaBase64, { allowVideo = true } = {}) {
       : mime === "video/webm"
       ? "webm"
       : "mp4"
+    : mime === "image/gif"
+    ? "gif"
     : mime === "image/png"
     ? "png"
     : mime === "image/webp"
@@ -58,7 +63,7 @@ export function saveMedia(mediaBase64, { allowVideo = true } = {}) {
   } catch {
     throw httpError(400, "Invalid media data.");
   }
-  if (buffer.length < 50) throw httpError(400, "Invalid media data.");
+  if (buffer.length < 20) throw httpError(400, "Invalid media data.");
   const maxBytes = (isVideo ? 40 : 8) * 1024 * 1024;
   if (buffer.length > maxBytes) {
     throw httpError(413, `File too large (max ${isVideo ? 40 : 8} MB).`);
@@ -66,19 +71,37 @@ export function saveMedia(mediaBase64, { allowVideo = true } = {}) {
   mkdirSync(UPLOADS_DIR, { recursive: true });
   const name = `${randomUUID()}.${ext}`;
   writeFileSync(path.join(UPLOADS_DIR, name), buffer);
-  return { url: `/uploads/${name}`, mediaType: isVideo ? "video" : "image" };
+  return { url: `/uploads/${name}`, mediaType: isVideo ? "video" : ext === "gif" ? "gif" : "image" };
 }
 
 // ---------- profile ----------
 
-export async function updateProfile(userId, { bio, avatarUrl, name }) {
+function normalizeHandle(handle) {
+  const raw = String(handle ?? "").trim().toLowerCase().replace(/^@+/, "");
+  if (!raw) throw httpError(400, "Public username is required.");
+  if (!HANDLE_RE.test(raw)) {
+    throw httpError(400, "Public username must be 3-24 chars using letters, numbers, dots, or underscores.");
+  }
+  return raw;
+}
+
+export async function updateProfile(userId, { bio, avatarUrl, name, handle }) {
+  const nextHandle = handle == null ? null : normalizeHandle(handle);
+  if (nextHandle) {
+    const existing = await query(
+      `SELECT 1 FROM users WHERE lower(handle) = lower($1) AND id <> $2 LIMIT 1`,
+      [nextHandle, userId]
+    );
+    if (existing.rows.length > 0) throw httpError(409, "That public username is already taken.");
+  }
   const { rows } = await query(
     `UPDATE users SET
        bio = COALESCE($2, bio),
        avatar_url = COALESCE($3, avatar_url),
-       name = COALESCE($4, name)
+       name = COALESCE($4, name),
+       handle = COALESCE($5, handle)
      WHERE id = $1 RETURNING *`,
-    [userId, bio ?? null, avatarUrl ?? null, name ?? null]
+    [userId, bio ?? null, avatarUrl ?? null, name ?? null, nextHandle]
   );
   return rows[0] ? userRow(rows[0]) : null;
 }
@@ -200,6 +223,7 @@ function postRow(row, viewerId) {
   return {
     id: row.id,
     imageUrl: row.image_url,
+    mediaType: /\.(?:mp4|mov|webm)(?:[?#]|$)/i.test(row.image_url) ? "video" : "image",
     caption: row.caption,
     overlays: row.overlays ?? null,
     createdAt: row.created_at.toISOString(),
@@ -528,22 +552,54 @@ export async function deleteStory(userId, storyId) {
 
 // ---------- messages ----------
 
-export async function sendMessage(senderId, recipientId, body, storyId = null) {
+export async function sendMessage(
+  senderId,
+  recipientId,
+  body,
+  storyId = null,
+  mediaBase64 = null,
+  mediaUrl = null,
+  mediaType = null
+) {
   if (!UUID_RE.test(recipientId ?? "") || recipientId === senderId) {
     throw httpError(400, "Pick someone else to message.");
   }
-  if (!body || !body.trim()) throw httpError(400, "Message can't be empty.");
+  const text = typeof body === "string" ? body.trim() : "";
+  const uploaded = mediaBase64 ? saveMedia(mediaBase64) : null;
+  const linked =
+    !uploaded && typeof mediaUrl === "string" && mediaUrl.trim()
+      ? (() => {
+          const cleanUrl = mediaUrl.trim().slice(0, 500);
+          if (!/^https:\/\//.test(cleanUrl)) throw httpError(400, "mediaUrl must be an https URL.");
+          const mt = mediaType === "video" ? "video" : mediaType === "gif" ? "gif" : "image";
+          return { url: cleanUrl, mediaType: mt };
+        })()
+      : null;
+  const media = uploaded ?? linked;
+  if (!text && !media) throw httpError(400, "Message can't be empty.");
   if (!(await getUser(recipientId))) throw httpError(404, "User not found.");
   const { rows } = await query(
-    `INSERT INTO messages (id, sender_id, recipient_id, body, story_id) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [randomUUID(), senderId, recipientId, body.trim().slice(0, 2000), storyId]
+    `INSERT INTO messages (id, sender_id, recipient_id, body, story_id, media_url, media_type)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [randomUUID(), senderId, recipientId, text.slice(0, 2000), storyId, media?.url ?? null, media?.mediaType ?? null]
   );
+  await markConversationRead(senderId, recipientId);
   const { rows: full } = await query(
     `SELECT m.*, s.media_url AS story_media_url, s.media_type AS story_media_type
      FROM messages m LEFT JOIN stories s ON s.id = m.story_id WHERE m.id = $1`,
     [rows[0].id]
   );
   return messageRow(full[0], senderId);
+}
+
+async function markConversationRead(userId, peerId) {
+  await query(
+    `INSERT INTO message_reads (user_id, peer_id, last_read_at)
+     VALUES ($1, $2, now())
+     ON CONFLICT (user_id, peer_id)
+     DO UPDATE SET last_read_at = EXCLUDED.last_read_at`,
+    [userId, peerId]
+  );
 }
 
 function messageRow(row, viewerId) {
@@ -553,6 +609,12 @@ function messageRow(row, viewerId) {
     recipientId: row.recipient_id,
     body: row.body,
     mine: row.sender_id === viewerId,
+    media: row.media_url
+      ? {
+          url: row.media_url,
+          type: row.media_type === "video" ? "video" : row.media_type === "gif" ? "gif" : "image",
+        }
+      : null,
     story: row.story_id && row.story_media_url
       ? { id: row.story_id, mediaUrl: row.story_media_url, mediaType: row.story_media_type }
       : null,
@@ -561,6 +623,9 @@ function messageRow(row, viewerId) {
 }
 
 export async function thread(userId, otherId, { limit = 100 } = {}) {
+  if (!UUID_RE.test(otherId ?? "") || otherId === userId) throw httpError(400, "Invalid chat user.");
+  if (!(await getUser(otherId))) throw httpError(404, "User not found.");
+  await markConversationRead(userId, otherId);
   const { rows } = await query(
     `SELECT m.*, s.media_url AS story_media_url, s.media_type AS story_media_type
      FROM messages m LEFT JOIN stories s ON s.id = m.story_id
@@ -582,10 +647,22 @@ export async function conversations(userId) {
      ORDER BY other_id, created_at DESC`,
     [userId]
   );
+  const { rows: unreadRows } = await query(
+    `SELECT m.sender_id AS peer_id, count(*)::int AS unread_count
+     FROM messages m
+     LEFT JOIN message_reads r ON r.user_id = $1 AND r.peer_id = m.sender_id
+     WHERE m.recipient_id = $1
+       AND m.created_at > COALESCE(r.last_read_at, to_timestamp(0))
+     GROUP BY m.sender_id`,
+    [userId]
+  );
+  const unreadByPeer = new Map(unreadRows.map((r) => [r.peer_id, r.unread_count]));
+
   const result = await Promise.all(
     rows.map(async (row) => ({
       user: publicUser(await getUser(row.other_id)),
       lastMessage: messageRow(row, userId),
+      unreadCount: unreadByPeer.get(row.other_id) ?? 0,
     }))
   );
   return result.sort((a, b) => b.lastMessage.createdAt.localeCompare(a.lastMessage.createdAt));

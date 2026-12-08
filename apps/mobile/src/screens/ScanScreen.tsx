@@ -65,8 +65,8 @@ export function ScanScreen({
         <Text style={styles.title}>{completed ? "Payment released!" : "You're checked in"}</Text>
         <Text style={styles.subtitle}>
           {completed
-            ? `Both parties are present. The payment has been sent to ${success.payee.name}.`
-            : `Now have ${other.name} scan your QR code to release the payment.`}
+            ? `Both parties are present. The payment has been sent to @${success.payee.handle}.`
+            : `Now have @${other.handle} scan your QR code to release the payment.`}
         </Text>
         <View style={{ marginTop: 24, width: "100%" }}>
           <Button title="Back to collab" onPress={() => onDone(success)} />
@@ -98,7 +98,7 @@ export function ScanScreen({
         onBarcodeScanned={({ data }) => handleScan(data)}
       />
       <View style={[styles.overlay, { paddingBottom: 24 + insets.bottom }]}>
-        <Text style={styles.scanHint}>Point at {other.name}'s QR code</Text>
+        <Text style={styles.scanHint}>Point at @{other.handle}'s QR code</Text>
         <View style={styles.frame} />
         <View style={{ width: "100%" }}>
           <ErrorBanner message={error} />

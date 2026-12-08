@@ -5,6 +5,7 @@ import * as social from "./social.js";
 import * as events from "./events.js";
 import * as admin from "./admin.js";
 import { searchMusic, cleanTrack } from "./music.js";
+import { searchGifs } from "./gifs.js";
 import { sendPush } from "./push.js";
 import { signToken, verifyToken, verifyPassword } from "./auth.js";
 import { createPaymentProvider } from "./payments/index.js";
@@ -116,21 +117,92 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     })
   );
 
+  app.post(
+    "/api/wallet/add",
+    auth,
+    wrap(async (req, res) => {
+      const amountCents = Number(req.body?.amountCents);
+      if (!Number.isInteger(amountCents) || amountCents <= 0) {
+        throw store.httpError(400, "amountCents must be a positive integer.");
+      }
+      const user = await store.adjustBalance(req.user.id, amountCents);
+      if (!user) throw store.httpError(409, "Could not update wallet.");
+      await store.addWalletTransaction(req.user.id, {
+        type: "add",
+        amountCents,
+        note: "Added funds",
+      });
+      res.json({ user: me(user) });
+    })
+  );
+
+  app.post(
+    "/api/wallet/withdraw",
+    auth,
+    wrap(async (req, res) => {
+      const amountCents = Number(req.body?.amountCents);
+      if (!Number.isInteger(amountCents) || amountCents <= 0) {
+        throw store.httpError(400, "amountCents must be a positive integer.");
+      }
+      const user = await store.adjustBalance(req.user.id, -amountCents);
+      if (!user) throw store.httpError(402, "Insufficient OC wallet balance.");
+      await store.addWalletTransaction(req.user.id, {
+        type: "withdraw",
+        amountCents,
+        note: "Withdrawn funds",
+      });
+      res.json({ user: me(user) });
+    })
+  );
+
+  app.get(
+    "/api/wallet/transactions",
+    auth,
+    wrap(async (req, res) => {
+      const limit = req.query.limit != null ? Number(req.query.limit) : 100;
+      res.json({ transactions: await store.walletTransactionsForUser(req.user.id, limit) });
+    })
+  );
+
   // ---------- social ----------
 
   app.patch(
     "/api/users/me",
     auth,
     wrap(async (req, res) => {
-      const { bio, name, avatarBase64 } = req.body ?? {};
+      const { bio, name, handle, avatarBase64 } = req.body ?? {};
       let avatarUrl = null;
       if (avatarBase64) avatarUrl = social.saveImage(avatarBase64).url;
       const user = await social.updateProfile(req.user.id, {
         bio: typeof bio === "string" ? bio.slice(0, 300) : null,
         name: typeof name === "string" && name.trim() ? name.trim() : null,
+        handle: typeof handle === "string" ? handle : null,
         avatarUrl,
       });
       res.json({ user: { ...user, balanceCents: req.user.balanceCents } });
+    })
+  );
+
+  app.post(
+    "/api/users/me/password",
+    auth,
+    wrap(async (req, res) => {
+      const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+      const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+      if (!currentPassword || !newPassword) {
+        throw store.httpError(400, "currentPassword and newPassword are required.");
+      }
+      if (newPassword.length < 8) {
+        throw store.httpError(400, "New password must be at least 8 characters.");
+      }
+      if (currentPassword === newPassword) {
+        throw store.httpError(400, "New password must be different from your current password.");
+      }
+      if (!(await verifyPassword(currentPassword, req.user.passwordHash))) {
+        throw store.httpError(401, "Current password is incorrect.");
+      }
+      await store.updateUserPassword(req.user.id, newPassword);
+      res.json({ ok: true });
     })
   );
 
@@ -166,7 +238,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       const { imageBase64, imageUrl, caption, stickers, textLayers } = req.body ?? {};
-      const url = imageBase64 ? social.saveImage(imageBase64).url : imageUrl;
+      const url = imageBase64 ? social.saveMedia(imageBase64).url : imageUrl;
       res
         .status(201)
         .json({ post: await social.createPost(req.user.id, { imageUrl: url, caption, stickers, textLayers }) });
@@ -242,6 +314,14 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       res.json({ tracks: await searchMusic((req.query.q ?? "").toString()) });
+    })
+  );
+
+  app.get(
+    "/api/gifs/search",
+    auth,
+    wrap(async (req, res) => {
+      res.json({ gifs: await searchGifs((req.query.q ?? "").toString()) });
     })
   );
 
@@ -348,9 +428,24 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/messages/:userId",
     auth,
     wrap(async (req, res) => {
-      const message = await social.sendMessage(req.user.id, req.params.userId, req.body?.body);
+      const message = await social.sendMessage(
+        req.user.id,
+        req.params.userId,
+        req.body?.body,
+        null,
+        req.body?.mediaBase64,
+        req.body?.mediaUrl,
+        req.body?.mediaType
+      );
       const recipient = await store.getUser(req.params.userId);
-      sendPush(recipient, `${req.user.name} 💬`, message.body.slice(0, 120), { chatUserId: req.user.id });
+      const previewText =
+        message.body?.slice(0, 120) ||
+        (message.media?.type === "video"
+          ? "Sent you a video 🎬"
+          : message.media?.type === "gif"
+          ? "Sent you a GIF ✨"
+          : "Sent you a photo 📷");
+      sendPush(recipient, `${req.user.name} 💬`, previewText, { chatUserId: req.user.id });
       res.status(201).json({ message });
     })
   );

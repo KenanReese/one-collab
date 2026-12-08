@@ -73,8 +73,7 @@ function UserProfileInner() {
             </div>
           </div>
 
-          <h1 className="mt-5 text-2xl font-bold text-white">{profile.user.name}</h1>
-          <p className="text-zinc-500">@{profile.user.handle}</p>
+          <h1 className="mt-5 text-2xl font-bold text-white">@{profile.user.handle}</h1>
           {!!profile.user.bio && <p className="mt-3 text-zinc-200">{profile.user.bio}</p>}
 
           <div className="mt-5 flex flex-wrap gap-3">

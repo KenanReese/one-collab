@@ -55,7 +55,7 @@ export function FeedScreen({
   onOpenProfile: (user: PublicUser) => void;
   onScanTickets: (event: OCEvent) => void;
 }) {
-  const [scope, setScope] = useState<"all" | "following">("all");
+  const [scope, setScope] = useState<"all" | "following" | "events">("all");
   const [posts, setPosts] = useState<Post[]>([]);
   const [events, setEvents] = useState<OCEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +68,8 @@ export function FeedScreen({
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [{ posts }, { events }] = await Promise.all([api.feed(token, scope), api.events(token)]);
+      const feedScope = scope === "following" ? "following" : "all";
+      const [{ posts }, { events }] = await Promise.all([api.feed(token, feedScope), api.events(token)]);
       setPosts(posts);
       setEvents(events);
       setError(null);
@@ -140,7 +141,10 @@ export function FeedScreen({
     }
   }
 
-  const items = useMemo(() => mergeFeed(posts, events), [posts, events]);
+  const items = useMemo(() => {
+    if (scope === "events") return events.map((event) => ({ key: `e-${event.id}`, type: "event" as const, event }));
+    return mergeFeed(posts, events);
+  }, [posts, events, scope]);
 
   function renderPost(item: Post) {
     return (
@@ -149,8 +153,7 @@ export function FeedScreen({
           <Pressable style={styles.userRow} onPress={() => onOpenProfile(item.user)}>
             <Avatar user={item.user} size={36} />
             <View style={{ marginLeft: 10 }}>
-              <Text style={styles.name}>{item.user.name}</Text>
-              <Text style={styles.handle}>@{item.user.handle}</Text>
+            <Text style={styles.name}>@{item.user.handle}</Text>
             </View>
           </Pressable>
           {!item.isMine && (
@@ -199,7 +202,7 @@ export function FeedScreen({
 
         {!!item.caption && (
           <Text style={styles.caption}>
-            <Text style={styles.name}>{item.user.handle} </Text>
+            <Text style={styles.name}>@{item.user.handle} </Text>
             {item.caption}
           </Text>
         )}
@@ -220,7 +223,7 @@ export function FeedScreen({
         <View style={{ padding: 14 }}>
           <Text style={styles.eventTitle}>{ev.title}</Text>
           <Pressable onPress={() => onOpenProfile(ev.host)}>
-            <Text style={styles.handle}>Hosted by {ev.host.name}</Text>
+            <Text style={styles.handle}>Hosted by @{ev.host.handle}</Text>
           </Pressable>
           <Text style={styles.eventMeta}>
             {new Date(ev.startsAt).toLocaleString()}
@@ -263,15 +266,17 @@ export function FeedScreen({
         <Text style={styles.title}>One Collab</Text>
       </View>
       <View style={styles.scopeRow}>
-        {(["all", "following"] as const).map((s) => (
+        {([
+          { key: "all", label: "For you" },
+          { key: "following", label: "Following" },
+          { key: "events", label: "Events" },
+        ] as const).map((s) => (
           <Pressable
-            key={s}
-            style={[styles.scopeBtn, scope === s && styles.scopeBtnActive]}
-            onPress={() => setScope(s)}
+            key={s.key}
+            style={[styles.scopeBtn, scope === s.key && styles.scopeBtnActive]}
+            onPress={() => setScope(s.key)}
           >
-            <Text style={[styles.scopeText, scope === s && { color: "#09090b" }]}>
-              {s === "all" ? "For you" : "Following"}
-            </Text>
+            <Text style={[styles.scopeText, scope === s.key && { color: "#09090b" }]}>{s.label}</Text>
           </Pressable>
         ))}
       </View>
@@ -286,7 +291,9 @@ export function FeedScreen({
           !refreshing ? (
             <Card style={{ alignItems: "center", paddingVertical: 40 }}>
               <Text style={{ color: colors.muted, textAlign: "center" }}>
-                {scope === "following"
+                {scope === "events"
+                  ? "Events from creators show up here.\nTap one to buy tickets."
+                  : scope === "following"
                   ? "Posts from people you follow show up here.\nFind creators in the For you tab."
                   : "Nothing here yet.\nShare your work from your profile — clients book who they can see."}
               </Text>
@@ -386,7 +393,7 @@ function CommentsSheet({
                 </Pressable>
                 <View style={{ flex: 1, marginLeft: 10 }}>
                   <Text style={styles.caption}>
-                    <Text style={styles.name}>{item.user.handle} </Text>
+                    <Text style={styles.name}>@{item.user.handle} </Text>
                     {item.body}
                   </Text>
                   <Text style={styles.time}>{new Date(item.createdAt).toLocaleString()}</Text>

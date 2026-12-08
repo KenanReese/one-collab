@@ -75,6 +75,11 @@ export async function getUser(id) {
   return rowToUser(rows[0]);
 }
 
+export async function updateUserPassword(userId, password) {
+  const passwordHash = await hashPassword(password);
+  await query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [userId, passwordHash]);
+}
+
 /**
  * Atomically add/remove wallet funds. Returns the updated user, or null if
  * the balance would go negative (insufficient funds).
@@ -95,6 +100,39 @@ export async function setStripeAccount(userId, accountId) {
 
 export async function setPushToken(userId, token) {
   await query(`UPDATE users SET push_token = $2 WHERE id = $1`, [userId, token ?? null]);
+}
+
+function rowToWalletTransaction(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    type: row.type,
+    amountCents: row.amount_cents,
+    note: row.note,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+export async function addWalletTransaction(userId, { type, amountCents, note = "" }) {
+  const { rows } = await query(
+    `INSERT INTO wallet_transactions (id, user_id, type, amount_cents, note)
+     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [randomUUID(), userId, type, amountCents, note]
+  );
+  return rowToWalletTransaction(rows[0]);
+}
+
+export async function walletTransactionsForUser(userId, limit = 100) {
+  const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 200) : 100;
+  const { rows } = await query(
+    `SELECT * FROM wallet_transactions
+     WHERE user_id = $1
+     ORDER BY created_at DESC
+     LIMIT $2`,
+    [userId, safeLimit]
+  );
+  return rows.map(rowToWalletTransaction);
 }
 
 /** Promote accounts listed in ADMIN_EMAILS (comma-separated) to admin on sign-in. */
