@@ -18,6 +18,7 @@ export default function MyProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [bio, setBio] = useState("");
   const [publicUsername, setPublicUsername] = useState("");
+  const [accountType, setAccountType] = useState<"influencer" | "brand" | "both">("influencer");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -38,6 +39,7 @@ export default function MyProfilePage() {
       setProfile(p);
       setBio(p.user.bio);
       setPublicUsername((p.user.handle ?? "").replace(/^@+/, ""));
+      setAccountType((p.user.accountType as "influencer" | "brand" | "both") ?? "influencer");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load your profile.");
     }
@@ -81,6 +83,7 @@ export default function MyProfilePage() {
       await api.updateMe(token, {
         handle: publicUsername.trim().replace(/^@+/, ""),
         bio: bio.trim().slice(0, 300),
+        accountType,
       });
       setSettingsOpen(false);
       await Promise.all([refresh(), refreshMe()]);
@@ -110,6 +113,7 @@ export default function MyProfilePage() {
     if (!profile) return;
     setPublicUsername((profile.user.handle ?? "").replace(/^@+/, ""));
     setBio(profile.user.bio ?? "");
+    setAccountType((profile.user.accountType as "influencer" | "brand" | "both") ?? "influencer");
     setCurrentPassword("");
     setNewPassword("");
     setSettingsOpen(true);
@@ -205,6 +209,13 @@ export default function MyProfilePage() {
               </svg>
             </button>
           </div>
+          <p className="mt-1 text-[11px] uppercase tracking-wide text-zinc-500">
+            {profile.user.accountType === "brand"
+              ? "Brand"
+              : profile.user.accountType === "both"
+              ? "Influencer + Brand"
+              : "Influencer"}
+          </p>
 
           {editing ? (
             <div className="mt-4 space-y-3">
@@ -403,6 +414,18 @@ export default function MyProfilePage() {
                       placeholder="Tell clients what you do…"
                       className="w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
                     />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-sm text-zinc-300">Account type</span>
+                    <select
+                      value={accountType}
+                      onChange={(e) => setAccountType(e.target.value as "influencer" | "brand" | "both")}
+                      className="w-full rounded-xl border border-white/10 bg-zinc-950 px-4 py-2.5 text-white outline-none focus:border-emerald-400/60"
+                    >
+                      <option value="influencer">Influencer</option>
+                      <option value="brand">Brand</option>
+                      <option value="both">Influencer + Brand</option>
+                    </select>
                   </label>
                   <p className="text-xs text-zinc-500">Shown as @{publicUsername || "username"} and never as your email.</p>
                   <div className="flex gap-3">

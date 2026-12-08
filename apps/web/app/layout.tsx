@@ -32,6 +32,11 @@ export const metadata: Metadata = {
       "Discover creators, chat, book, and lock payment in escrow until you both scan in. Get discovered and get paid.",
     images: ["/og.jpg"],
   },
+  icons: {
+    icon: "/oc-favicon.svg",
+    shortcut: "/oc-favicon.svg",
+    apple: "/oc-favicon.svg",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

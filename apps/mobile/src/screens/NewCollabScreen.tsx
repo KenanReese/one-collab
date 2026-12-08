@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api } from "../api";
 import { Button, ErrorBanner, Input } from "../components";
 import { colors } from "../theme";
@@ -23,6 +23,9 @@ export function NewCollabScreen({
     deposit: "",
     scheduledAt: "",
     location: "",
+    workflow: "in_person" as "in_person" | "brand_deal",
+    campaignBrief: "",
+    contentPlatform: "",
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,6 +54,9 @@ export function NewCollabScreen({
         depositCents,
         scheduledAt: scheduled.toISOString(),
         location: form.location || undefined,
+        workflow: form.workflow,
+        campaignBrief: form.workflow === "brand_deal" ? form.campaignBrief || undefined : undefined,
+        contentPlatform: form.workflow === "brand_deal" ? form.contentPlatform || undefined : undefined,
       });
       onCreated(collab.id);
     } catch (err) {
@@ -83,11 +89,26 @@ export function NewCollabScreen({
         />
         <Input
           label="Title"
-          placeholder="Live set at Warehouse 9"
+          placeholder={form.workflow === "brand_deal" ? "Instagram reel package for winter launch" : "Live set at Warehouse 9"}
           autoCapitalize="sentences"
           value={form.title}
           onChangeText={(title) => setForm({ ...form, title })}
         />
+        <View style={{ marginBottom: 14 }}>
+          <Text style={styles.label}>Collab type</Text>
+          <View style={styles.typeRow}>
+            <Button
+              title="In-person"
+              onPress={() => setForm({ ...form, workflow: "in_person" })}
+              variant={form.workflow === "in_person" ? "primary" : "secondary"}
+            />
+            <Button
+              title="Brand deal"
+              onPress={() => setForm({ ...form, workflow: "brand_deal" })}
+              variant={form.workflow === "brand_deal" ? "primary" : "secondary"}
+            />
+          </View>
+        </View>
         <Input
           label="Total amount (USD)"
           placeholder="300"
@@ -110,11 +131,30 @@ export function NewCollabScreen({
         />
         <Input
           label="Location"
-          placeholder="Warehouse 9, Detroit"
+          placeholder={form.workflow === "brand_deal" ? "Remote / online" : "Warehouse 9, Detroit"}
           autoCapitalize="words"
           value={form.location}
           onChangeText={(location) => setForm({ ...form, location })}
         />
+        {form.workflow === "brand_deal" && (
+          <>
+            <Input
+              label="Campaign brief"
+              placeholder="Product talking points, CTA, posting requirements…"
+              autoCapitalize="sentences"
+              multiline
+              value={form.campaignBrief}
+              onChangeText={(campaignBrief) => setForm({ ...form, campaignBrief })}
+            />
+            <Input
+              label="Content platform"
+              placeholder="Instagram, TikTok, YouTube…"
+              autoCapitalize="words"
+              value={form.contentPlatform}
+              onChangeText={(contentPlatform) => setForm({ ...form, contentPlatform })}
+            />
+          </>
+        )}
         <Input
           label="Details (optional)"
           placeholder="Set length, equipment, arrival time…"
@@ -134,4 +174,6 @@ const styles = StyleSheet.create({
   back: { color: colors.accent, fontSize: 16, marginBottom: 12 },
   title: { color: colors.text, fontSize: 28, fontWeight: "800" },
   subtitle: { color: colors.muted, fontSize: 14, marginBottom: 20, marginTop: 6 },
+  label: { color: colors.muted, fontSize: 13, marginBottom: 8 },
+  typeRow: { flexDirection: "row", gap: 10 },
 });

@@ -28,6 +28,7 @@ export type User = {
   balanceCents: number;
   bio?: string;
   avatarUrl?: string | null;
+  accountType?: "influencer" | "brand" | "both";
 };
 
 export type PublicUser = {
@@ -37,6 +38,7 @@ export type PublicUser = {
   email: string;
   bio: string;
   avatarUrl: string | null;
+  accountType: "influencer" | "brand" | "both";
   createdAt: string;
 };
 
@@ -185,6 +187,24 @@ export type Dispute = {
   resolvedBy: string | null;
 };
 
+export type CampaignState = {
+  brief: string | null;
+  platform: string | null;
+  draftUrl: string | null;
+  draftNotes: string | null;
+  draftStatus: "pending" | "pending_review" | "approved" | "changes_requested";
+  draftFeedback: string | null;
+  draftSubmittedAt: string | null;
+  draftReviewedAt: string | null;
+  draftReviewedBy: string | null;
+  deliverableUrl: string | null;
+  deliverableNotes: string | null;
+  deliveredAt: string | null;
+  deliveredBy: string | null;
+  reviewFeedback: string | null;
+  approvals: { payer: boolean; payee: boolean };
+};
+
 export type Collab = {
   id: string;
   title: string;
@@ -193,6 +213,8 @@ export type Collab = {
   depositCents: number;
   scheduledAt: string;
   location: string;
+  workflow: "in_person" | "brand_deal";
+  campaign: CampaignState | null;
   status: "proposed" | "accepted" | "funded" | "completed" | "cancelled" | "disputed";
   role: "payer" | "payee";
   payer: { id: string; name: string; handle: string; email: string };
@@ -247,6 +269,45 @@ export class ApiError extends Error {
   }
 }
 
+function uploadMediaWithProgress(
+  token: string,
+  mediaBase64: string,
+  onProgress?: (percent: number) => void
+): Promise<{ url: string; mediaType: "image" | "video" | "gif" }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE}/api/uploads/media`);
+    xhr.setRequestHeader("content-type", "application/json");
+    if (token) xhr.setRequestHeader("authorization", `Bearer ${token}`);
+
+    xhr.upload.onprogress = (event) => {
+      if (!onProgress || !event.lengthComputable) return;
+      onProgress(Math.min(99, Math.max(0, Math.round((event.loaded / event.total) * 100))));
+    };
+
+    xhr.onload = () => {
+      let data: { url?: string; mediaType?: "image" | "video" | "gif"; error?: string } = {};
+      try {
+        data = JSON.parse(xhr.responseText || "{}") as { url?: string; mediaType?: "image" | "video" | "gif"; error?: string };
+      } catch {
+        data = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data.url && data.mediaType) {
+        onProgress?.(100);
+        resolve({ url: data.url, mediaType: data.mediaType });
+        return;
+      }
+      reject(new ApiError(xhr.status || 0, data.error ?? "Request failed."));
+    };
+
+    xhr.onerror = () => {
+      reject(new ApiError(0, `Can't reach the One Collab API at ${API_BASE}. Is it running?`));
+    };
+
+    xhr.send(JSON.stringify({ mediaBase64 }));
+  });
+}
+
 async function request<T>(
   path: string,
   opts: { method?: string; token?: string | null; body?: unknown } = {}
@@ -293,6 +354,9 @@ export const api = {
       depositCents?: number;
       scheduledAt: string;
       location?: string;
+      workflow?: "in_person" | "brand_deal";
+      campaignBrief?: string;
+      contentPlatform?: string;
     }
   ) => request<{ collab: Collab }>("/api/collabs", { method: "POST", token, body }),
   action: (token: string, id: string, action: "accept" | "cancel") =>
@@ -307,12 +371,15 @@ export const api = {
     request<{ url: string }>("/api/payments/connect", { method: "POST", token, body: {} }),
 
   // ---- social ----
-  updateMe: (token: string, body: { bio?: string; name?: string; handle?: string; avatarBase64?: string }) =>
+  updateMe: (
+    token: string,
+    body: { bio?: string; name?: string; handle?: string; avatarBase64?: string; accountType?: "influencer" | "brand" | "both" }
+  ) =>
     request<{ user: User }>("/api/users/me", { method: "PATCH", token, body }),
   changePassword: (token: string, body: { currentPassword: string; newPassword: string }) =>
     request<{ ok: boolean }>("/api/users/me/password", { method: "POST", token, body }),
-  searchUsers: (token: string, q: string) =>
-    request<{ users: PublicUser[] }>(`/api/users/search?q=${encodeURIComponent(q)}`, { token }),
+  searchUsers: (token: string, q: string, type: "all" | "influencer" | "brand" = "all") =>
+    request<{ users: PublicUser[] }>(`/api/users/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`, { token }),
   feed: (token: string, scope: "all" | "following" = "all") =>
     request<{ posts: Post[] }>(`/api/feed?scope=${scope}`, { token }),
   react: (token: string, postId: string, kind: ReactionKind) =>
@@ -329,6 +396,20 @@ export const api = {
     request<{ collab: Collab }>(`/api/collabs/${id}/dispute/withdraw`, { method: "POST", token }),
   resolveDispute: (token: string, id: string, outcome: "refund" | "release") =>
     request<{ collab: Collab }>(`/api/collabs/${id}/dispute/resolve`, { method: "POST", token, body: { outcome } }),
+  shareCampaignContent: (token: string, id: string, body: { deliverableUrl: string; deliverableNotes?: string }) =>
+    request<{ collab: Collab }>(`/api/collabs/${id}/campaign/share`, { method: "POST", token, body }),
+  submitCampaignDraft: (token: string, id: string, body: { draftUrl: string; draftNotes?: string }) =>
+    request<{ collab: Collab }>(`/api/collabs/${id}/campaign/draft`, { method: "POST", token, body }),
+  reviewCampaignDraft: (
+    token: string,
+    id: string,
+    body: { approved: boolean; feedback?: string }
+  ) => request<{ collab: Collab }>(`/api/collabs/${id}/campaign/draft/review`, { method: "POST", token, body }),
+  verifyCampaignContent: (
+    token: string,
+    id: string,
+    body: { approved: boolean; feedback?: string }
+  ) => request<{ collab: Collab }>(`/api/collabs/${id}/campaign/verify`, { method: "POST", token, body }),
 
   // ---- events & tickets ----
   events: (token: string) => request<{ events: OCEvent[] }>("/api/events", { token }),
@@ -399,6 +480,8 @@ export const api = {
     request<Profile>(`/api/profiles/${userId}/follow`, { method: "POST", token }),
   unfollow: (token: string, userId: string) =>
     request<Profile>(`/api/profiles/${userId}/unfollow`, { method: "POST", token }),
+  uploadMedia: (token: string, mediaBase64: string, onProgress?: (percent: number) => void) =>
+    uploadMediaWithProgress(token, mediaBase64, onProgress),
   conversations: (token: string) => request<{ conversations: Conversation[] }>("/api/messages", { token }),
   thread: (token: string, userId: string) =>
     request<{ messages: Message[] }>(`/api/messages/${userId}`, { token }),

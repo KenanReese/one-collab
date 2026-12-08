@@ -164,6 +164,93 @@ test("full collab lifecycle: register, propose, accept, fund, dual check-in, pay
   assert.equal(artistAfter.body.user.balanceCents, 50000 + 30000 - 900);
 });
 
+test("brand deal lifecycle: brand approves draft before publish, then dual verification releases escrow", async () => {
+  await reset();
+
+  const brand = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Brand Team", email: "brand@example.com", password: "super-secret-1" },
+  });
+  const influencer = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "Ivy Influencer", email: "ivy@example.com", password: "super-secret-2" },
+  });
+  assert.equal(brand.status, 201);
+  assert.equal(influencer.status, 201);
+
+  const created = await api("/api/collabs", {
+    method: "POST",
+    token: brand.body.token,
+    body: {
+      payeeEmail: "ivy@example.com",
+      title: "Winter launch reel package",
+      amountCents: 50000,
+      depositCents: 50000,
+      scheduledAt: "2026-12-20T18:00:00.000Z",
+      workflow: "brand_deal",
+      campaignBrief: "Highlight product features + include #ad and brand tag",
+      contentPlatform: "Instagram",
+    },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.collab.id;
+
+  await api(`/api/collabs/${id}/accept`, { method: "POST", token: influencer.body.token });
+  await api(`/api/collabs/${id}/fund`, { method: "POST", token: brand.body.token });
+
+  const blockedCheckin = await api(`/api/collabs/${id}/checkin`, {
+    method: "POST",
+    token: brand.body.token,
+    body: { token: "nope" },
+  });
+  assert.equal(blockedCheckin.status, 409);
+
+  const blockedShare = await api(`/api/collabs/${id}/campaign/share`, {
+    method: "POST",
+    token: influencer.body.token,
+    body: { deliverableUrl: "https://instagram.com/p/abc123", deliverableNotes: "Posted with #ad and tag." },
+  });
+  assert.equal(blockedShare.status, 409);
+
+  const draft = await api(`/api/collabs/${id}/campaign/draft`, {
+    method: "POST",
+    token: influencer.body.token,
+    body: { draftUrl: "/uploads/draft-preview.mp4", draftNotes: "First cut for review." },
+  });
+  assert.equal(draft.status, 200);
+  assert.equal(draft.body.collab.campaign.draftStatus, "pending_review");
+
+  const approvedDraft = await api(`/api/collabs/${id}/campaign/draft/review`, {
+    method: "POST",
+    token: brand.body.token,
+    body: { approved: true },
+  });
+  assert.equal(approvedDraft.status, 200);
+  assert.equal(approvedDraft.body.collab.campaign.draftStatus, "approved");
+
+  const shared = await api(`/api/collabs/${id}/campaign/share`, {
+    method: "POST",
+    token: influencer.body.token,
+    body: { deliverableUrl: "/uploads/live-post.mp4", deliverableNotes: "Posted with #ad and tag." },
+  });
+  assert.equal(shared.status, 200);
+  assert.equal(shared.body.collab.campaign.deliverableUrl, "/uploads/live-post.mp4");
+  assert.equal(shared.body.collab.campaign.approvals.payee, true);
+
+  const verifyBrand = await api(`/api/collabs/${id}/campaign/verify`, {
+    method: "POST",
+    token: brand.body.token,
+    body: { approved: true },
+  });
+  assert.equal(verifyBrand.status, 200);
+  assert.equal(verifyBrand.body.collab.status, "completed");
+  assert.equal(verifyBrand.body.collab.payment.heldCents, 0);
+  assert.ok(verifyBrand.body.collab.payment.releasedAt);
+
+  const influencerAfter = await api("/api/users/me", { token: influencer.body.token });
+  assert.equal(influencerAfter.body.user.balanceCents, 50000 + 50000 - 1500);
+});
+
 test("cancelling a funded collab refunds the payer", async () => {
   await reset();
 
@@ -254,11 +341,20 @@ test("social: profiles, posts, follows, and messaging", async () => {
   const updated = await api("/api/users/me", {
     method: "PATCH",
     token: ava.body.token,
-    body: { bio: "Vocalist. Booked via OC.", handle: "ava.vocals", avatarBase64: png },
+    body: { bio: "Vocalist. Booked via OC.", handle: "ava.vocals", accountType: "influencer", avatarBase64: png },
   });
   assert.equal(updated.body.user.bio, "Vocalist. Booked via OC.");
   assert.equal(updated.body.user.handle, "ava.vocals");
+  assert.equal(updated.body.user.accountType, "influencer");
   assert.ok(updated.body.user.avatarUrl.startsWith("/uploads/"));
+
+  const patAsBrand = await api("/api/users/me", {
+    method: "PATCH",
+    token: pat.body.token,
+    body: { accountType: "brand" },
+  });
+  assert.equal(patAsBrand.status, 200);
+  assert.equal(patAsBrand.body.user.accountType, "brand");
 
   const takenHandle = await api("/api/users/me", {
     method: "PATCH",
@@ -302,6 +398,10 @@ test("social: profiles, posts, follows, and messaging", async () => {
   // Search finds Ava.
   const search = await api("/api/users/search?q=ava", { token: pat.body.token });
   assert.equal(search.body.users.length, 1);
+  const searchInfluencers = await api("/api/users/search?q=ava&type=influencer", { token: pat.body.token });
+  assert.equal(searchInfluencers.body.users.length, 1);
+  const searchBrands = await api("/api/users/search?q=ava&type=brand", { token: pat.body.token });
+  assert.equal(searchBrands.body.users.length, 0);
   const gifs = await api("/api/gifs/search?q=happy", { token: pat.body.token });
   assert.equal(gifs.status, 200);
   assert.ok(Array.isArray(gifs.body.gifs));

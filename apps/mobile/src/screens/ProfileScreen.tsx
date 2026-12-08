@@ -100,6 +100,7 @@ export function ProfileScreen({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [bio, setBio] = useState(me.bio ?? "");
   const [publicUsername, setPublicUsername] = useState((me.handle ?? "").replace(/^@+/, ""));
+  const [accountType, setAccountType] = useState<"influencer" | "brand" | "both">((me.accountType as "influencer" | "brand" | "both") ?? "influencer");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -113,6 +114,7 @@ export function ProfileScreen({
       setWallet(meRes.user.balanceCents);
       setBio(p.user.bio);
       setPublicUsername((p.user.handle ?? "").replace(/^@+/, ""));
+      setAccountType((p.user.accountType as "influencer" | "brand" | "both") ?? "influencer");
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load your profile.");
@@ -189,6 +191,7 @@ export function ProfileScreen({
       await api.updateMe(token, {
         handle: publicUsername.trim().replace(/^@+/, ""),
         bio: bio.trim().slice(0, 300),
+        accountType,
       });
       setSettingsOpen(false);
       await refresh();
@@ -217,6 +220,7 @@ export function ProfileScreen({
   function openSettings() {
     setPublicUsername((profile?.user.handle ?? me.handle ?? "").replace(/^@+/, ""));
     setBio(profile?.user.bio ?? me.bio ?? "");
+    setAccountType((profile?.user.accountType as "influencer" | "brand" | "both") ?? (me.accountType as "influencer" | "brand" | "both") ?? "influencer");
     setCurrentPassword("");
     setNewPassword("");
     setSettingsOpen(true);
@@ -254,6 +258,13 @@ export function ProfileScreen({
         <Stats profile={profile} />
       </View>
       <Text style={styles.name}>@{profile.user.handle}</Text>
+      <Text style={styles.accountType}>
+        {profile.user.accountType === "brand"
+          ? "Brand"
+          : profile.user.accountType === "both"
+          ? "Influencer + Brand"
+          : "Influencer"}
+      </Text>
 
       {editing ? (
         <View style={{ marginTop: 12 }}>
@@ -350,6 +361,24 @@ export function ProfileScreen({
               autoCapitalize="sentences"
               placeholder="Tell clients what you do…"
             />
+            <Text style={styles.label}>Account type</Text>
+            <View style={styles.typeRow}>
+              <Button
+                title="Influencer"
+                onPress={() => setAccountType("influencer")}
+                variant={accountType === "influencer" ? "primary" : "secondary"}
+              />
+              <Button
+                title="Brand"
+                onPress={() => setAccountType("brand")}
+                variant={accountType === "brand" ? "primary" : "secondary"}
+              />
+              <Button
+                title="Both"
+                onPress={() => setAccountType("both")}
+                variant={accountType === "both" ? "primary" : "secondary"}
+              />
+            </View>
             <Text style={styles.settingsHint}>Shown as @{publicUsername || "username"} and never as your email.</Text>
             <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
               <View style={{ flex: 1 }}>
@@ -361,6 +390,7 @@ export function ProfileScreen({
                   onPress={() => {
                     setPublicUsername((profile.user.handle ?? "").replace(/^@+/, ""));
                     setBio(profile.user.bio ?? "");
+                    setAccountType((profile.user.accountType as "influencer" | "brand" | "both") ?? "influencer");
                     setCurrentPassword("");
                     setNewPassword("");
                     setSettingsOpen(false);
@@ -512,6 +542,7 @@ const styles = StyleSheet.create({
   statNum: { color: colors.text, fontSize: 18, fontWeight: "800" },
   statLabel: { color: colors.muted, fontSize: 12, marginTop: 2 },
   name: { color: colors.text, fontSize: 20, fontWeight: "800", marginTop: 12 },
+  accountType: { color: colors.muted, fontSize: 12, marginTop: 2, textTransform: "uppercase", letterSpacing: 0.6 },
   bio: { color: colors.text, fontSize: 14, lineHeight: 20, marginTop: 8 },
   editLink: { color: colors.accent, fontSize: 14, marginTop: 6 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 16 },
@@ -534,7 +565,9 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalTitle: { color: colors.text, fontSize: 18, fontWeight: "800", marginBottom: 14 },
+  label: { color: colors.muted, fontSize: 13, marginBottom: 8 },
   settingsHint: { color: colors.muted, fontSize: 12, marginTop: -4 },
+  typeRow: { flexDirection: "row", gap: 8, marginBottom: 8 },
   settingsDivider: { borderTopColor: colors.border, borderTopWidth: 1, marginVertical: 14 },
   preview: { aspectRatio: 1, borderRadius: 12, marginBottom: 12, width: "100%" },
   captionInput: {

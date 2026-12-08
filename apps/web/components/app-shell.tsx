@@ -82,6 +82,7 @@ function HeaderSearch({ token }: { token: string | null }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
+  const [type, setType] = useState<"all" | "influencer" | "brand">("all");
   const [results, setResults] = useState<import("@/lib/api").PublicUser[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -96,18 +97,19 @@ function HeaderSearch({ token }: { token: string | null }) {
         return;
       }
       try {
-        const { users } = await api.searchUsers(token, q.trim());
+        const { users } = await api.searchUsers(token, q.trim(), type);
         setResults(users);
       } catch {
         // ignore
       }
     }, 250);
     return () => clearTimeout(t);
-  }, [q, token]);
+  }, [q, token, type]);
 
   function close() {
     setOpen(false);
     setQ("");
+    setType("all");
     setResults([]);
   }
 
@@ -115,14 +117,35 @@ function HeaderSearch({ token }: { token: string | null }) {
     <div className="relative">
       {open ? (
         <div className="flex items-center gap-2">
-          <input
-            ref={inputRef}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && close()}
-            placeholder="Search people…"
-            className="w-44 rounded-full border border-white/15 bg-zinc-900 px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none transition-all focus:w-64 focus:border-emerald-400/60 sm:w-56"
-          />
+          <div className="flex flex-col gap-2">
+            <input
+              ref={inputRef}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && close()}
+              placeholder="Search people…"
+              className="w-44 rounded-full border border-white/15 bg-zinc-900 px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none transition-all focus:w-64 focus:border-emerald-400/60 sm:w-56"
+            />
+            <div className="flex items-center gap-1">
+              {([
+                ["all", "All"],
+                ["influencer", "Influencers"],
+                ["brand", "Brands"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  onClick={() => setType(value)}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                    type === value
+                      ? "border-emerald-400/70 bg-emerald-400/15 text-emerald-300"
+                      : "border-white/10 text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <button onClick={close} className="text-zinc-500 hover:text-white" aria-label="Close search">
             ✕
           </button>
@@ -153,7 +176,9 @@ function HeaderSearch({ token }: { token: string | null }) {
               <UserAvatar user={u} size={34} />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-bold text-white">@{u.handle}</span>
-                <span className="block truncate text-xs text-zinc-500">{u.bio || "One Collab creator"}</span>
+                <span className="block truncate text-xs text-zinc-500">
+                  {u.bio || (u.accountType === "brand" ? "Brand account" : u.accountType === "both" ? "Influencer + brand" : "Influencer")}
+                </span>
               </span>
             </button>
           ))}

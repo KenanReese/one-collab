@@ -18,6 +18,7 @@ function userRow(row) {
     email: row.email,
     bio: row.bio,
     avatarUrl: row.avatar_url,
+    accountType: row.account_type,
     createdAt: row.created_at.toISOString(),
   });
 }
@@ -85,8 +86,18 @@ function normalizeHandle(handle) {
   return raw;
 }
 
-export async function updateProfile(userId, { bio, avatarUrl, name, handle }) {
+function normalizeAccountType(accountType) {
+  if (accountType == null) return null;
+  const value = String(accountType).trim().toLowerCase();
+  if (!["influencer", "brand", "both"].includes(value)) {
+    throw httpError(400, "accountType must be 'influencer', 'brand', or 'both'.");
+  }
+  return value;
+}
+
+export async function updateProfile(userId, { bio, avatarUrl, name, handle, accountType }) {
   const nextHandle = handle == null ? null : normalizeHandle(handle);
+  const nextAccountType = normalizeAccountType(accountType);
   if (nextHandle) {
     const existing = await query(
       `SELECT 1 FROM users WHERE lower(handle) = lower($1) AND id <> $2 LIMIT 1`,
@@ -99,9 +110,10 @@ export async function updateProfile(userId, { bio, avatarUrl, name, handle }) {
        bio = COALESCE($2, bio),
        avatar_url = COALESCE($3, avatar_url),
        name = COALESCE($4, name),
-       handle = COALESCE($5, handle)
+       handle = COALESCE($5, handle),
+       account_type = COALESCE($6, account_type)
      WHERE id = $1 RETURNING *`,
-    [userId, bio ?? null, avatarUrl ?? null, name ?? null, nextHandle]
+    [userId, bio ?? null, avatarUrl ?? null, name ?? null, nextHandle, nextAccountType]
   );
   return rows[0] ? userRow(rows[0]) : null;
 }
@@ -132,12 +144,17 @@ export async function getProfile(userId, viewerId) {
   };
 }
 
-export async function searchUsers(q, viewerId) {
+export async function searchUsers(q, viewerId, accountType = "all") {
+  const nextType = String(accountType ?? "all").trim().toLowerCase();
+  if (!["all", "influencer", "brand"].includes(nextType)) {
+    throw httpError(400, "type must be 'all', 'influencer', or 'brand'.");
+  }
   const { rows } = await query(
     `SELECT * FROM users
      WHERE (name ILIKE $1 OR handle ILIKE $1 OR email ILIKE $1) AND id <> $2
+       AND ($3 = 'all' OR account_type = $3 OR account_type = 'both')
      ORDER BY name LIMIT 20`,
-    [`%${q}%`, viewerId]
+    [`%${q}%`, viewerId, nextType]
   );
   return rows.map(userRow);
 }

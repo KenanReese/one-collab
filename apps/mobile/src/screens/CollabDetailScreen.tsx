@@ -3,9 +3,37 @@ import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-nati
 import QRCode from "react-native-qrcode-svg";
 import { useStripe } from "@stripe/stripe-react-native";
 import * as WebBrowser from "expo-web-browser";
+import * as ImagePicker from "expo-image-picker";
+import * as FileSystem from "expo-file-system/legacy";
 import { api, money, type Collab, type PayoutStatus } from "../api";
 import { Button, Card, ErrorBanner, StatusChip } from "../components";
 import { colors } from "../theme";
+
+type CampaignUpload = { base64DataUrl: string; mediaType: "image" | "video"; previewUri: string };
+
+async function pickCampaignMedia(): Promise<CampaignUpload | null> {
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) return null;
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images", "videos"],
+    allowsEditing: false,
+    quality: 0.8,
+    base64: true,
+  });
+  if (result.canceled || !result.assets[0]) return null;
+  const asset = result.assets[0];
+  if (asset.type === "video") {
+    const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+    const uri = asset.uri.toLowerCase();
+    const mime = uri.endsWith(".mov") ? "video/quicktime" : uri.endsWith(".webm") ? "video/webm" : "video/mp4";
+    return { base64DataUrl: `data:${mime};base64,${base64}`, mediaType: "video", previewUri: asset.uri };
+  }
+  return {
+    base64DataUrl: `data:image/jpeg;base64,${asset.base64}`,
+    mediaType: "image",
+    previewUri: asset.uri,
+  };
+}
 
 export function CollabDetailScreen({
   token,
@@ -25,6 +53,14 @@ export function CollabDetailScreen({
   const [payoutStatus, setPayoutStatus] = useState<PayoutStatus | null>(null);
   const [disputeReason, setDisputeReason] = useState("");
   const [showDisputeForm, setShowDisputeForm] = useState(false);
+  const [draftUrl, setDraftUrl] = useState("");
+  const [draftNotes, setDraftNotes] = useState("");
+  const [draftFeedback, setDraftFeedback] = useState("");
+  const [deliveryUrl, setDeliveryUrl] = useState("");
+  const [deliveryNotes, setDeliveryNotes] = useState("");
+  const [reviewFeedback, setReviewFeedback] = useState("");
+  const [uploadingTarget, setUploadingTarget] = useState<"draft" | "deliverable" | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ target: "draft" | "deliverable"; percent: number } | null>(null);
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const refresh = useCallback(async () => {
@@ -145,6 +181,104 @@ export function CollabDetailScreen({
     }
   }
 
+  async function shareCampaignContent() {
+    if (!deliveryUrl.trim()) {
+      setError("Enter the link where the branded content is posted.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { collab } = await api.shareCampaignContent(token, collabId, {
+        deliverableUrl: deliveryUrl.trim(),
+        deliverableNotes: deliveryNotes.trim() || undefined,
+      });
+      setCollab(collab);
+      setDeliveryUrl("");
+      setDeliveryNotes("");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not mark content as shared.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCampaignDraft() {
+    if (!draftUrl.trim()) {
+      setError("Enter a draft preview link.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { collab } = await api.submitCampaignDraft(token, collabId, {
+        draftUrl: draftUrl.trim(),
+        draftNotes: draftNotes.trim() || undefined,
+      });
+      setCollab(collab);
+      setDraftUrl("");
+      setDraftNotes("");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit draft.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reviewCampaignDraft(approved: boolean) {
+    setBusy(true);
+    try {
+      const { collab } = await api.reviewCampaignDraft(token, collabId, {
+        approved,
+        feedback: draftFeedback.trim() || undefined,
+      });
+      setCollab(collab);
+      setDraftFeedback("");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not review draft.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadCampaignFile(target: "draft" | "deliverable") {
+    const picked = await pickCampaignMedia();
+    if (!picked) return;
+    setUploadingTarget(target);
+    setUploadProgress({ target, percent: 0 });
+    try {
+      const { url } = await api.uploadMedia(token, picked.base64DataUrl, (percent) =>
+        setUploadProgress({ target, percent })
+      );
+      if (target === "draft") setDraftUrl(url);
+      else setDeliveryUrl(url);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload file.");
+    } finally {
+      setUploadingTarget(null);
+      setUploadProgress(null);
+    }
+  }
+
+  async function verifyCampaignContent(approved: boolean) {
+    setBusy(true);
+    try {
+      const { collab } = await api.verifyCampaignContent(token, collabId, {
+        approved,
+        feedback: reviewFeedback.trim() || undefined,
+      });
+      setCollab(collab);
+      setReviewFeedback("");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit verification.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!collab) {
     return (
       <View style={[styles.container, { justifyContent: "center" }]}>
@@ -160,6 +294,8 @@ export function CollabDetailScreen({
   const other = collab.role === "payer" ? collab.payee : collab.payer;
   const iCheckedIn = Boolean(collab.checkins[collab.role]);
   const theyCheckedIn = Boolean(collab.checkins[collab.role === "payer" ? "payee" : "payer"]);
+  const myApproved = collab.role === "payer" ? collab.campaign?.approvals?.payer : collab.campaign?.approvals?.payee;
+  const otherApproved = collab.role === "payer" ? collab.campaign?.approvals?.payee : collab.campaign?.approvals?.payer;
   const qrPayload = JSON.stringify({ collabId: collab.id, token: collab.myCheckinToken });
 
   return (
@@ -181,6 +317,9 @@ export function CollabDetailScreen({
         <Row label="In escrow" value={money(collab.payment.heldCents)} />
         <Row label="When" value={new Date(collab.scheduledAt).toLocaleString()} />
         {!!collab.location && <Row label="Where" value={collab.location} />}
+        <Row label="Flow" value={collab.workflow === "brand_deal" ? "Brand content deal" : "In-person meetup"} />
+        {collab.workflow === "brand_deal" && !!collab.campaign?.platform && <Row label="Platform" value={collab.campaign.platform} />}
+        {collab.workflow === "brand_deal" && !!collab.campaign?.brief && <Row label="Campaign brief" value={collab.campaign.brief} />}
         {!!collab.description && <Row label="Details" value={collab.description} />}
       </Card>
 
@@ -214,7 +353,7 @@ export function CollabDetailScreen({
           <Text style={styles.hint}>Waiting for @{other.handle} to lock the deposit…</Text>
         )}
 
-        {collab.status === "funded" && (
+        {collab.status === "funded" && collab.workflow === "in_person" && (
           <Card style={{ borderColor: colors.accent }}>
             <Text style={styles.checkinTitle}>Meetup check-in</Text>
             <Text style={styles.hint}>
@@ -231,11 +370,173 @@ export function CollabDetailScreen({
           </Card>
         )}
 
+        {collab.status === "funded" && collab.workflow === "brand_deal" && (
+          <Card style={{ borderColor: colors.accent }}>
+            <Text style={styles.checkinTitle}>Branded content verification</Text>
+            <Text style={styles.hint}>
+              Step 1: influencer submits a draft. Step 2: brand approves. Step 3: influencer posts and shares live link.
+            </Text>
+            <Text style={[styles.hint, { marginTop: 8 }]}>
+              Draft status:{" "}
+              {collab.campaign?.draftStatus === "approved"
+                ? "Approved"
+                : collab.campaign?.draftStatus === "changes_requested"
+                ? "Changes requested"
+                : collab.campaign?.draftStatus === "pending_review"
+                ? "Pending brand review"
+                : "Waiting on influencer draft"}
+            </Text>
+            {!!collab.campaign?.draftUrl && <Text style={[styles.hint, { marginTop: 6 }]}>Draft URL: {collab.campaign.draftUrl}</Text>}
+            {!!collab.campaign?.draftFeedback && (
+              <Text style={[styles.hint, { marginTop: 4 }]}>Draft feedback: {collab.campaign.draftFeedback}</Text>
+            )}
+            {collab.role === "payee" &&
+              (!collab.campaign?.draftUrl || collab.campaign?.draftStatus === "changes_requested") && (
+                <View style={{ marginTop: 12 }}>
+                  <Button
+                    title={
+                      uploadingTarget === "draft"
+                        ? `Uploading ${uploadProgress?.target === "draft" ? uploadProgress.percent : 0}%`
+                        : "Select video/image file"
+                    }
+                    onPress={() => uploadCampaignFile("draft")}
+                    variant="secondary"
+                    busy={uploadingTarget === "draft"}
+                  />
+                  {uploadingTarget === "draft" && (
+                    <View style={styles.uploadProgressWrap}>
+                      <View style={styles.uploadProgressTrack}>
+                        <View
+                          style={[
+                            styles.uploadProgressFill,
+                            { width: `${uploadProgress?.target === "draft" ? uploadProgress.percent : 0}%` },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.uploadProgressText}>
+                        {uploadProgress?.target === "draft" ? uploadProgress.percent : 0}%
+                      </Text>
+                    </View>
+                  )}
+                  <TextInput
+                    style={styles.disputeInput}
+                    placeholder="https://drive.google.com/... or preview URL"
+                    placeholderTextColor={colors.muted}
+                    value={draftUrl}
+                    onChangeText={setDraftUrl}
+                    autoCapitalize="none"
+                  />
+                  <TextInput
+                    style={styles.disputeInput}
+                    placeholder="Notes for brand review (optional)"
+                    placeholderTextColor={colors.muted}
+                    value={draftNotes}
+                    onChangeText={setDraftNotes}
+                    multiline
+                  />
+                  <Button
+                    title={collab.campaign?.draftStatus === "changes_requested" ? "Resubmit draft" : "Submit draft"}
+                    onPress={submitCampaignDraft}
+                    busy={busy}
+                  />
+                </View>
+              )}
+            {collab.role === "payer" && collab.campaign?.draftStatus === "pending_review" && (
+              <View style={{ gap: 10, marginTop: 12 }}>
+                <TextInput
+                  style={styles.disputeInput}
+                  placeholder="Optional feedback for influencer"
+                  placeholderTextColor={colors.muted}
+                  value={draftFeedback}
+                  onChangeText={setDraftFeedback}
+                  multiline
+                />
+                <Button title="Approve draft" onPress={() => reviewCampaignDraft(true)} busy={busy} />
+                <Button title="Request changes" onPress={() => reviewCampaignDraft(false)} variant="secondary" busy={busy} />
+              </View>
+            )}
+            {!!collab.campaign?.deliverableUrl && (
+              <>
+                <Text style={[styles.hint, { marginTop: 10 }]}>Shared URL: {collab.campaign.deliverableUrl}</Text>
+                {!!collab.campaign.deliverableNotes && (
+                  <Text style={[styles.hint, { marginTop: 4 }]}>Notes: {collab.campaign.deliverableNotes}</Text>
+                )}
+                <Text style={[styles.hint, { marginTop: 8 }]}>
+                  Verification: You {myApproved ? "✅" : "⏳"} · @{other.handle} {otherApproved ? "✅" : "⏳"}
+                </Text>
+              </>
+            )}
+            {collab.role === "payee" &&
+              collab.campaign?.draftStatus === "approved" &&
+              !collab.campaign?.deliverableUrl && (
+              <View style={{ marginTop: 12 }}>
+                <Button
+                  title={
+                    uploadingTarget === "deliverable"
+                      ? `Uploading ${uploadProgress?.target === "deliverable" ? uploadProgress.percent : 0}%`
+                      : "Select video/image file"
+                  }
+                  onPress={() => uploadCampaignFile("deliverable")}
+                  variant="secondary"
+                  busy={uploadingTarget === "deliverable"}
+                />
+                {uploadingTarget === "deliverable" && (
+                  <View style={styles.uploadProgressWrap}>
+                    <View style={styles.uploadProgressTrack}>
+                      <View
+                        style={[
+                          styles.uploadProgressFill,
+                          { width: `${uploadProgress?.target === "deliverable" ? uploadProgress.percent : 0}%` },
+                        ]}
+                      />
+                    </View>
+                    <Text style={styles.uploadProgressText}>
+                      {uploadProgress?.target === "deliverable" ? uploadProgress.percent : 0}%
+                    </Text>
+                  </View>
+                )}
+                <TextInput
+                  style={styles.disputeInput}
+                  placeholder="https://instagram.com/p/..."
+                  placeholderTextColor={colors.muted}
+                  value={deliveryUrl}
+                  onChangeText={setDeliveryUrl}
+                  autoCapitalize="none"
+                />
+                <TextInput
+                  style={styles.disputeInput}
+                  placeholder="Notes (optional)"
+                  placeholderTextColor={colors.muted}
+                  value={deliveryNotes}
+                  onChangeText={setDeliveryNotes}
+                  multiline
+                />
+                <Button title="Mark content shared" onPress={shareCampaignContent} busy={busy} />
+              </View>
+            )}
+            {!!collab.campaign?.deliverableUrl && !myApproved && (
+              <View style={{ gap: 10, marginTop: 12 }}>
+                <TextInput
+                  style={styles.disputeInput}
+                  placeholder="Optional feedback if requesting changes"
+                  placeholderTextColor={colors.muted}
+                  value={reviewFeedback}
+                  onChangeText={setReviewFeedback}
+                  multiline
+                />
+                <Button title="Verify and release when both approve" onPress={() => verifyCampaignContent(true)} busy={busy} />
+                <Button title="Request changes" onPress={() => verifyCampaignContent(false)} variant="secondary" busy={busy} />
+              </View>
+            )}
+          </Card>
+        )}
+
         {collab.status === "completed" && (
           <Card style={{ borderColor: colors.accent }}>
             <Text style={styles.checkinTitle}>Collab completed 🎉</Text>
             <Text style={styles.hint}>
-              Both parties were present. {money(collab.amountCents - (collab.payment.feeCents ?? 0))} was released to{" "}
+              {collab.workflow === "brand_deal" ? "Both parties verified the shared content." : "Both parties were present."}{" "}
+              {money(collab.amountCents - (collab.payment.feeCents ?? 0))} was released to{" "}
               @{collab.payee.handle}
               {collab.payment.releasedAt ? ` on ${new Date(collab.payment.releasedAt).toLocaleString()}` : ""}.
             </Text>
@@ -328,7 +629,7 @@ export function CollabDetailScreen({
       </Card>
 
       {/* QR modal */}
-      <Modal visible={showQr} transparent animationType="fade" onRequestClose={() => setShowQr(false)}>
+      <Modal visible={showQr && collab.workflow === "in_person"} transparent animationType="fade" onRequestClose={() => setShowQr(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.checkinTitle}>Your check-in code</Text>
@@ -388,6 +689,16 @@ const styles = StyleSheet.create({
     textAlignVertical: "top",
   },
   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: "700", marginBottom: 10, marginTop: 24 },
+  uploadProgressWrap: { marginTop: 10 },
+  uploadProgressTrack: {
+    backgroundColor: colors.border,
+    borderRadius: 999,
+    height: 8,
+    overflow: "hidden",
+    width: "100%",
+  },
+  uploadProgressFill: { backgroundColor: colors.accent, height: "100%" },
+  uploadProgressText: { color: colors.muted, fontSize: 12, marginTop: 6, textAlign: "right" },
   historyRow: { paddingVertical: 10 },
   modalBackdrop: {
     alignItems: "center",

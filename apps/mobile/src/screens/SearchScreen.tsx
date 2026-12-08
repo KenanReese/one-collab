@@ -15,6 +15,7 @@ export function SearchScreen({
 }) {
   const [q, setQ] = useState("");
   const [results, setResults] = useState<PublicUser[]>([]);
+  const [type, setType] = useState<"all" | "influencer" | "brand">("all");
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
 
@@ -26,7 +27,7 @@ export function SearchScreen({
         return;
       }
       try {
-        const { users } = await api.searchUsers(token, q.trim());
+        const { users } = await api.searchUsers(token, q.trim(), type);
         setResults(users);
         setSearched(true);
         setError(null);
@@ -35,7 +36,7 @@ export function SearchScreen({
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [q, token]);
+  }, [q, token, type]);
 
   return (
     <View style={styles.container}>
@@ -54,13 +55,28 @@ export function SearchScreen({
         />
       </View>
       <ErrorBanner message={error} />
+      <View style={styles.filterRow}>
+        {([
+          ["all", "All"],
+          ["influencer", "Influencers"],
+          ["brand", "Brands"],
+        ] as const).map(([value, label]) => (
+          <Pressable
+            key={value}
+            style={[styles.filterChip, type === value && styles.filterChipActive]}
+            onPress={() => setType(value)}
+          >
+            <Text style={[styles.filterChipText, type === value && styles.filterChipTextActive]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
       <FlatList
         data={results}
         keyExtractor={(u) => u.id}
         contentContainerStyle={{ paddingBottom: 40 }}
         ListEmptyComponent={
           <Text style={{ color: colors.muted, marginTop: 30, textAlign: "center" }}>
-            {searched ? "No one found." : "Find creators, clients, and friends by name, handle, or email."}
+            {searched ? "No matching accounts found." : "Find influencers and brands by name, handle, or email."}
           </Text>
         }
         renderItem={({ item }) => (
@@ -69,7 +85,7 @@ export function SearchScreen({
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={styles.name}>@{item.handle}</Text>
               <Text style={styles.sub} numberOfLines={1}>
-                {item.bio || "One Collab creator"}
+                {item.bio || (item.accountType === "brand" ? "Brand account" : item.accountType === "both" ? "Influencer + brand" : "Influencer")}
               </Text>
             </View>
           </Pressable>
@@ -82,6 +98,18 @@ export function SearchScreen({
 const styles = StyleSheet.create({
   container: { backgroundColor: colors.bg, flex: 1, paddingHorizontal: 16, paddingTop: 60 },
   headerRow: { alignItems: "center", flexDirection: "row", gap: 12, marginBottom: 14 },
+  filterRow: { flexDirection: "row", gap: 8, marginBottom: 8 },
+  filterChip: {
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  filterChipActive: { borderColor: colors.accent, backgroundColor: colors.accentDark },
+  filterChipText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
+  filterChipTextActive: { color: colors.accent },
   back: { color: colors.accent, fontSize: 16 },
   input: {
     backgroundColor: colors.card,

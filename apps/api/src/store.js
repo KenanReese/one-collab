@@ -23,12 +23,33 @@ function rowToUser(row) {
     avatarUrl: row.avatar_url,
     pushToken: row.push_token,
     role: row.role ?? "user",
+    accountType: row.account_type ?? "influencer",
     createdAt: row.created_at.toISOString(),
   };
 }
 
 function rowToCollab(row) {
   if (!row) return null;
+  const campaign = {
+    brief: row.campaign?.brief ?? null,
+    platform: row.campaign?.platform ?? null,
+    draftUrl: row.campaign?.draftUrl ?? null,
+    draftNotes: row.campaign?.draftNotes ?? null,
+    draftStatus: row.campaign?.draftStatus ?? "pending",
+    draftFeedback: row.campaign?.draftFeedback ?? null,
+    draftSubmittedAt: row.campaign?.draftSubmittedAt ?? null,
+    draftReviewedAt: row.campaign?.draftReviewedAt ?? null,
+    draftReviewedBy: row.campaign?.draftReviewedBy ?? null,
+    deliverableUrl: row.campaign?.deliverableUrl ?? null,
+    deliverableNotes: row.campaign?.deliverableNotes ?? null,
+    deliveredAt: row.campaign?.deliveredAt ?? null,
+    deliveredBy: row.campaign?.deliveredBy ?? null,
+    reviewFeedback: row.campaign?.reviewFeedback ?? null,
+    approvals: {
+      payer: Boolean(row.campaign?.approvals?.payer),
+      payee: Boolean(row.campaign?.approvals?.payee),
+    },
+  };
   return {
     id: row.id,
     title: row.title,
@@ -39,6 +60,8 @@ function rowToCollab(row) {
     depositCents: row.deposit_cents,
     scheduledAt: row.scheduled_at.toISOString(),
     location: row.location,
+    workflow: row.workflow ?? "in_person",
+    campaign,
     status: row.status,
     checkins: row.checkins,
     checkinTokens: row.checkin_tokens,
@@ -46,6 +69,55 @@ function rowToCollab(row) {
     dispute: row.dispute ?? null,
     history: row.history,
     createdAt: row.created_at.toISOString(),
+  };
+}
+
+const WORKFLOWS = new Set(["in_person", "brand_deal"]);
+
+function normalizeWorkflow(workflow) {
+  const value = typeof workflow === "string" ? workflow.trim().toLowerCase() : "in_person";
+  if (!WORKFLOWS.has(value)) throw httpError(400, "workflow must be 'in_person' or 'brand_deal'.");
+  return value;
+}
+
+function normalizeCampaign(workflow, campaign = {}) {
+  if (workflow !== "brand_deal") {
+    return {
+      brief: null,
+      platform: null,
+      draftUrl: null,
+      draftNotes: null,
+      draftStatus: "pending",
+      draftFeedback: null,
+      draftSubmittedAt: null,
+      draftReviewedAt: null,
+      draftReviewedBy: null,
+      deliverableUrl: null,
+      deliverableNotes: null,
+      deliveredAt: null,
+      deliveredBy: null,
+      reviewFeedback: null,
+      approvals: { payer: false, payee: false },
+    };
+  }
+  const brief = typeof campaign.brief === "string" ? campaign.brief.trim().slice(0, 500) : "";
+  const platform = typeof campaign.platform === "string" ? campaign.platform.trim().slice(0, 80) : "";
+  return {
+    brief: brief || null,
+    platform: platform || null,
+    draftUrl: null,
+    draftNotes: null,
+    draftStatus: "pending",
+    draftFeedback: null,
+    draftSubmittedAt: null,
+    draftReviewedAt: null,
+    draftReviewedBy: null,
+    deliverableUrl: null,
+    deliverableNotes: null,
+    deliveredAt: null,
+    deliveredBy: null,
+    reviewFeedback: null,
+    approvals: { payer: false, payee: false },
   };
 }
 
@@ -150,13 +222,24 @@ export async function ensureAdminRole(user) {
 
 export function publicUser(user) {
   if (!user) return null;
-  const { id, name, handle, email, bio, avatarUrl, createdAt } = user;
-  return { id, name, handle, email, bio: bio ?? "", avatarUrl: avatarUrl ?? null, createdAt };
+  const { id, name, handle, email, bio, avatarUrl, accountType, createdAt } = user;
+  return { id, name, handle, email, bio: bio ?? "", avatarUrl: avatarUrl ?? null, accountType: accountType ?? "influencer", createdAt };
 }
 
 // ---------- collabs ----------
 
-export async function createCollab({ payer, payeeEmail, title, description, amountCents, depositCents, scheduledAt, location }) {
+export async function createCollab({
+  payer,
+  payeeEmail,
+  title,
+  description,
+  amountCents,
+  depositCents,
+  scheduledAt,
+  location,
+  workflow = "in_person",
+  campaign = {},
+}) {
   const payee = await findUserByEmail(payeeEmail);
   if (!payee) throw httpError(404, "No One Collab user found with that email. Ask them to sign up first.");
   if (payee.id === payer.id) throw httpError(400, "You can't start a collab with yourself.");
@@ -166,6 +249,8 @@ export async function createCollab({ payer, payeeEmail, title, description, amou
   }
   const scheduled = new Date(scheduledAt);
   if (Number.isNaN(scheduled.getTime())) throw httpError(400, "scheduledAt must be a valid date.");
+  const nextWorkflow = normalizeWorkflow(workflow);
+  const campaignState = normalizeCampaign(nextWorkflow, campaign);
 
   const payment = {
     provider: null,
@@ -180,8 +265,8 @@ export async function createCollab({ payer, payeeEmail, title, description, amou
   const { rows } = await query(
     `INSERT INTO collabs
        (id, title, description, payer_id, payee_id, amount_cents, deposit_cents, scheduled_at, location,
-        status, checkins, checkin_tokens, payment, history)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'proposed',$10,$11,$12,$13)
+        workflow, campaign, status, checkins, checkin_tokens, payment, history)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'proposed',$12,$13,$14,$15)
      RETURNING *`,
     [
       randomUUID(),
@@ -193,6 +278,8 @@ export async function createCollab({ payer, payeeEmail, title, description, amou
       depositCents,
       scheduled.toISOString(),
       (location ?? "").trim(),
+      nextWorkflow,
+      JSON.stringify(campaignState),
       JSON.stringify({ payer: null, payee: null }),
       JSON.stringify({ payer: randomBytes(12).toString("hex"), payee: randomBytes(12).toString("hex") }),
       JSON.stringify(payment),
@@ -291,6 +378,120 @@ export async function recordCheckIn(collab, user, scannedToken) {
   });
 }
 
+function assertCampaignWorkflow(collab) {
+  if (collab.workflow !== "brand_deal") {
+    throw httpError(409, "This collab uses in-person check-in. Brand-content verification is only for brand deals.");
+  }
+}
+
+function sanitizeDeliverableUrl(raw) {
+  const url = typeof raw === "string" ? raw.trim() : "";
+  if (!url) throw httpError(400, "deliverableUrl is required.");
+  if (!/^https:\/\//i.test(url) && !/^\/uploads\//i.test(url)) {
+    throw httpError(400, "deliverableUrl must be an https URL or an uploaded media URL.");
+  }
+  return url.slice(0, 500);
+}
+
+export async function submitCampaignDelivery(collab, user, { deliverableUrl, deliverableNotes }) {
+  assertCampaignWorkflow(collab);
+  if (user.id !== collab.payeeId) throw httpError(403, "Only the influencer/collaborator can mark content as shared.");
+  if (collab.status !== "funded") throw httpError(409, `Content can only be shared while funded (currently ${collab.status}).`);
+  if (collab.campaign?.draftStatus !== "approved") {
+    throw httpError(409, "Brand must approve the draft before posting on social platforms.");
+  }
+  const campaign = {
+    ...(collab.campaign ?? {}),
+    deliverableUrl: sanitizeDeliverableUrl(deliverableUrl),
+    deliverableNotes: typeof deliverableNotes === "string" ? deliverableNotes.trim().slice(0, 500) : null,
+    deliveredAt: new Date().toISOString(),
+    deliveredBy: user.id,
+    approvals: { payer: false, payee: true },
+  };
+  await query(`UPDATE collabs SET campaign = $2::jsonb WHERE id = $1`, [collab.id, JSON.stringify(campaign)]);
+  await appendHistory(collab.id, event("content_shared", user.id, "Influencer marked branded content as shared"));
+  return getCollab(collab.id);
+}
+
+export async function submitCampaignDraft(collab, user, { draftUrl, draftNotes }) {
+  assertCampaignWorkflow(collab);
+  if (user.id !== collab.payeeId) throw httpError(403, "Only the influencer/collaborator can submit draft content.");
+  if (collab.status !== "funded") throw httpError(409, `Draft submission is only available while funded (currently ${collab.status}).`);
+  const campaign = {
+    ...(collab.campaign ?? {}),
+    draftUrl: sanitizeDeliverableUrl(draftUrl),
+    draftNotes: typeof draftNotes === "string" ? draftNotes.trim().slice(0, 500) : null,
+    draftStatus: "pending_review",
+    draftFeedback: null,
+    draftSubmittedAt: new Date().toISOString(),
+    draftReviewedAt: null,
+    draftReviewedBy: null,
+  };
+  await query(`UPDATE collabs SET campaign = $2::jsonb WHERE id = $1`, [collab.id, JSON.stringify(campaign)]);
+  await appendHistory(collab.id, event("draft_submitted", user.id, "Influencer submitted draft content for brand review"));
+  return getCollab(collab.id);
+}
+
+export async function reviewCampaignDraft(collab, user, { approved, feedback }) {
+  assertCampaignWorkflow(collab);
+  if (user.id !== collab.payerId) throw httpError(403, "Only the brand/booking party can review draft content.");
+  if (collab.status !== "funded") throw httpError(409, `Draft review is only available while funded (currently ${collab.status}).`);
+  if (!collab.campaign?.draftUrl) throw httpError(409, "No draft has been submitted yet.");
+  const isApproved = approved !== false;
+  const campaign = {
+    ...collab.campaign,
+    draftStatus: isApproved ? "approved" : "changes_requested",
+    draftFeedback: typeof feedback === "string" && feedback.trim() ? feedback.trim().slice(0, 500) : null,
+    draftReviewedAt: new Date().toISOString(),
+    draftReviewedBy: user.id,
+  };
+  await query(`UPDATE collabs SET campaign = $2::jsonb WHERE id = $1`, [collab.id, JSON.stringify(campaign)]);
+  await appendHistory(
+    collab.id,
+    event(
+      isApproved ? "draft_approved" : "draft_changes_requested",
+      user.id,
+      isApproved ? "Brand approved draft content for publishing" : "Brand requested draft changes before publishing"
+    )
+  );
+  return getCollab(collab.id);
+}
+
+export async function verifyCampaignDelivery(collab, user, { approved, feedback }) {
+  assertCampaignWorkflow(collab);
+  const role = roleOf(collab, user);
+  if (!role) throw httpError(403, "You are not part of this collab.");
+  if (collab.status !== "funded") throw httpError(409, `Verification is only available while funded (currently ${collab.status}).`);
+  if (!collab.campaign?.deliverableUrl) throw httpError(409, "Content hasn't been shared yet.");
+  const nextApproved = approved !== false;
+  const approvals = {
+    payer: Boolean(collab.campaign.approvals?.payer),
+    payee: Boolean(collab.campaign.approvals?.payee),
+    [role]: nextApproved,
+  };
+  const campaign = {
+    ...collab.campaign,
+    approvals,
+    reviewFeedback: typeof feedback === "string" && feedback.trim() ? feedback.trim().slice(0, 500) : null,
+  };
+  await query(`UPDATE collabs SET campaign = $2::jsonb WHERE id = $1`, [collab.id, JSON.stringify(campaign)]);
+  await appendHistory(
+    collab.id,
+    event(
+      nextApproved ? "content_verified" : "content_changes_requested",
+      user.id,
+      nextApproved ? `${role === "payer" ? "Brand" : "Influencer"} verified shared content` : `${role === "payer" ? "Brand" : "Influencer"} requested changes`
+    )
+  );
+  return getCollab(collab.id);
+}
+
+export function isCampaignReadyForRelease(collab) {
+  if (collab.workflow !== "brand_deal") return false;
+  const approvals = collab.campaign?.approvals ?? {};
+  return Boolean(collab.campaign?.deliverableUrl && approvals.payer && approvals.payee);
+}
+
 /**
  * Atomically claim the release so two simultaneous final check-ins can't pay out twice.
  */
@@ -306,7 +507,7 @@ export async function revertRelease(collabId) {
   await query(`UPDATE collabs SET status = 'funded' WHERE id = $1 AND status = 'releasing'`, [collabId]);
 }
 
-export async function markReleased(collab, { transferId = null, feeCents = 0 } = {}) {
+export async function markReleased(collab, { transferId = null, feeCents = 0, note = "Both parties present — payment released" } = {}) {
   await query(
     `UPDATE collabs
      SET status = 'completed',
@@ -317,7 +518,7 @@ export async function markReleased(collab, { transferId = null, feeCents = 0 } =
       JSON.stringify({ releasedAt: new Date().toISOString(), heldCents: 0, transferId, feeCents }),
     ]
   );
-  await appendHistory(collab.id, event("released", collab.payeeId, "Both parties present — payment released"));
+  await appendHistory(collab.id, event("released", collab.payeeId, note));
   return getCollab(collab.id);
 }
 
@@ -445,6 +646,8 @@ export async function collabView(collab, user) {
     depositCents: collab.depositCents,
     scheduledAt: collab.scheduledAt,
     location: collab.location,
+    workflow: collab.workflow,
+    campaign: collab.campaign,
     status: collab.status === "releasing" ? "funded" : collab.status,
     role,
     payer: publicUser(byId.get(collab.payerId)),

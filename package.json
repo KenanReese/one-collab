@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "start": "npm run start -w @oc/api",
+    "vercel-build": "npm run build -w @oc/web",
     "api": "npm run dev -w @oc/api",
     "web": "npm run dev -w @oc/web",
     "mobile": "npm run start -w @oc/mobile",

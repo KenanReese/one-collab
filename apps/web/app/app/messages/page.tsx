@@ -26,6 +26,7 @@ function MessagesInner() {
   const [gifQuery, setGifQuery] = useState("");
   const [gifResults, setGifResults] = useState<GifResult[]>([]);
   const [q, setQ] = useState("");
+  const [searchType, setSearchType] = useState<"all" | "influencer" | "brand">("all");
   const [results, setResults] = useState<PublicUser[]>([]);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -84,14 +85,14 @@ function MessagesInner() {
         return;
       }
       try {
-        const { users } = await api.searchUsers(token, q.trim());
+        const { users } = await api.searchUsers(token, q.trim(), searchType);
         setResults(users);
       } catch {
         // ignore
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [q, token]);
+  }, [q, token, searchType]);
 
   useEffect(() => {
     if (!token || !gifOpen) return;
@@ -155,6 +156,25 @@ function MessagesInner() {
               placeholder="Search people…"
               className="mb-4 w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
             />
+            <div className="mb-3 flex gap-1">
+              {([
+                ["all", "All"],
+                ["influencer", "Influencers"],
+                ["brand", "Brands"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  onClick={() => setSearchType(value)}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                    searchType === value
+                      ? "border-emerald-400/70 bg-emerald-400/15 text-emerald-300"
+                      : "border-white/10 text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <ErrorNote message={error} />
             <div className="space-y-1">
               {(q.trim() ? results : []).map((u) => (
@@ -170,7 +190,9 @@ function MessagesInner() {
                   <UserAvatar user={u} size={40} />
                   <span>
                     <span className="block text-sm font-bold text-white">@{u.handle}</span>
-                    <span className="block text-xs text-zinc-500">{u.bio || "One Collab creator"}</span>
+                    <span className="block text-xs text-zinc-500">
+                      {u.bio || (u.accountType === "brand" ? "Brand account" : u.accountType === "both" ? "Influencer + brand" : "Influencer")}
+                    </span>
                   </span>
                 </button>
               ))}

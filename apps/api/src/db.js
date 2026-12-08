@@ -106,7 +106,10 @@ CREATE INDEX IF NOT EXISTS comments_post_idx ON comments (post_id, created_at);
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS push_token text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_type text NOT NULL DEFAULT 'influencer';
 ALTER TABLE collabs ADD COLUMN IF NOT EXISTS dispute jsonb;
+ALTER TABLE collabs ADD COLUMN IF NOT EXISTS workflow text NOT NULL DEFAULT 'in_person';
+ALTER TABLE collabs ADD COLUMN IF NOT EXISTS campaign jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS events (
   id uuid PRIMARY KEY,

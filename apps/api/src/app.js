@@ -170,13 +170,14 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/users/me",
     auth,
     wrap(async (req, res) => {
-      const { bio, name, handle, avatarBase64 } = req.body ?? {};
+      const { bio, name, handle, avatarBase64, accountType } = req.body ?? {};
       let avatarUrl = null;
       if (avatarBase64) avatarUrl = social.saveImage(avatarBase64).url;
       const user = await social.updateProfile(req.user.id, {
         bio: typeof bio === "string" ? bio.slice(0, 300) : null,
         name: typeof name === "string" && name.trim() ? name.trim() : null,
         handle: typeof handle === "string" ? handle : null,
+        accountType: typeof accountType === "string" ? accountType : null,
         avatarUrl,
       });
       res.json({ user: { ...user, balanceCents: req.user.balanceCents } });
@@ -211,8 +212,9 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       const q = (req.query.q ?? "").toString().trim();
+      const type = (req.query.type ?? "all").toString().trim().toLowerCase();
       if (!q) return res.json({ users: [] });
-      res.json({ users: await social.searchUsers(q, req.user.id) });
+      res.json({ users: await social.searchUsers(q, req.user.id, type) });
     })
   );
 
@@ -221,6 +223,14 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       res.status(201).json(social.saveImage(req.body?.imageBase64));
+    })
+  );
+
+  app.post(
+    "/api/uploads/media",
+    auth,
+    wrap(async (req, res) => {
+      res.status(201).json(social.saveMedia(req.body?.mediaBase64));
     })
   );
 
@@ -596,7 +606,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/collabs",
     auth,
     wrap(async (req, res) => {
-      const { payeeEmail, title, description, amountCents, depositCents, scheduledAt, location } = req.body ?? {};
+      const { payeeEmail, title, description, amountCents, depositCents, scheduledAt, location, workflow, campaignBrief, contentPlatform } = req.body ?? {};
       if (!payeeEmail || !title || !amountCents || !scheduledAt) {
         throw store.httpError(400, "payeeEmail, title, amountCents and scheduledAt are required.");
       }
@@ -609,6 +619,8 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
         depositCents: Number(depositCents ?? amountCents),
         scheduledAt,
         location,
+        workflow,
+        campaign: { brief: campaignBrief, platform: contentPlatform },
       });
       const payee = await store.getUser(collab.payeeId);
       sendPush(payee, "New booking request 📩", `${req.user.name} wants to book “${collab.title}” for ${money(collab.amountCents)}.`, { collabId: collab.id });
@@ -692,10 +704,111 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
   );
 
   app.post(
+    "/api/collabs/:id/campaign/draft",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const collab = await store.submitCampaignDraft(req.collab, req.user, {
+        draftUrl: req.body?.draftUrl,
+        draftNotes: req.body?.draftNotes,
+      });
+      const payer = await store.getUser(collab.payerId);
+      sendPush(
+        payer,
+        "Draft ready for review 📝",
+        `${req.user.name} submitted draft content for “${collab.title}”. Review before they publish.`,
+        { collabId: collab.id }
+      );
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/campaign/draft/review",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const collab = await store.reviewCampaignDraft(req.collab, req.user, {
+        approved: req.body?.approved !== false,
+        feedback: req.body?.feedback,
+      });
+      const payee = await store.getUser(collab.payeeId);
+      sendPush(
+        payee,
+        collab.campaign?.draftStatus === "approved" ? "Draft approved ✅" : "Draft needs changes ✍️",
+        collab.campaign?.draftStatus === "approved"
+          ? `Brand approved your draft for “${collab.title}”. You can now post and share the live link.`
+          : `Brand requested draft changes for “${collab.title}”.`,
+        { collabId: collab.id }
+      );
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/campaign/share",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const collab = await store.submitCampaignDelivery(req.collab, req.user, {
+        deliverableUrl: req.body?.deliverableUrl,
+        deliverableNotes: req.body?.deliverableNotes,
+      });
+      const payer = await store.getUser(collab.payerId);
+      sendPush(
+        payer,
+        "Branded content shared 📣",
+        `${req.user.name} shared deliverables for “${collab.title}”. Review and verify to release payment.`,
+        { collabId: collab.id }
+      );
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/campaign/verify",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      let collab = await store.verifyCampaignDelivery(req.collab, req.user, {
+        approved: req.body?.approved !== false,
+        feedback: req.body?.feedback,
+      });
+      if (store.isCampaignReadyForRelease(collab) && (await store.claimRelease(collab.id))) {
+        try {
+          const payee = await store.getUser(collab.payeeId);
+          const result = await payments.release({ collab, payee });
+          collab = await store.markReleased(collab, {
+            ...result,
+            note: "Branded content verified by both parties — payment released",
+          });
+          const payer = await store.getUser(collab.payerId);
+          sendPush(
+            payee,
+            "You got paid 🎉",
+            `${money(collab.amountCents - (collab.payment.feeCents ?? 0))} released for “${collab.title}”.`,
+            { collabId: collab.id }
+          );
+          sendPush(payer, "Brand deal completed ✅", "Both sides verified the shared content and payment was released.", {
+            collabId: collab.id,
+          });
+        } catch (err) {
+          await store.revertRelease(collab.id);
+          throw err;
+        }
+      }
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
     "/api/collabs/:id/checkin",
     auth,
     loadCollab,
     wrap(async (req, res) => {
+      if (req.collab.workflow === "brand_deal") {
+        throw store.httpError(409, "Brand deals release after both sides verify shared content, not QR check-in.");
+      }
       const { token } = req.body ?? {};
       if (!token) throw store.httpError(400, "Scanned token is required.");
       let { collab, bothPresent } = await store.recordCheckIn(req.collab, req.user, token);
