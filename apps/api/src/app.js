@@ -81,14 +81,14 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
   app.post(
     "/api/auth/register",
     wrap(async (req, res) => {
-      const { name, email, password, handle } = req.body ?? {};
+      const { name, email, password, handle, kyc } = req.body ?? {};
       if (!name || !email || !password) {
         throw store.httpError(400, "name, email and password are required.");
       }
       if (String(password).length < 8) {
         throw store.httpError(400, "Password must be at least 8 characters.");
       }
-      const user = await store.ensureAdminRole(await store.createUser({ name, email, password, handle }));
+      const user = await store.ensureAdminRole(await store.createUser({ name, email, password, handle, kyc }));
       res.status(201).json({ token: signToken(user.id), user: me(user) });
     })
   );
@@ -114,6 +114,15 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     wrap(async (req, res) => {
       await store.setPushToken(req.user.id, req.body?.token);
       res.json({ ok: true });
+    })
+  );
+
+  app.post(
+    "/api/users/me/kyc",
+    auth,
+    wrap(async (req, res) => {
+      const user = await store.submitKyc(req.user.id, req.body?.kyc);
+      res.json({ user: me(user) });
     })
   );
 
@@ -989,5 +998,11 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
 }
 
 function me(user) {
-  return { ...store.publicUser(user), balanceCents: user.balanceCents, role: user.role ?? "user" };
+  return {
+    ...store.publicUser(user),
+    balanceCents: user.balanceCents,
+    role: user.role ?? "user",
+    kycStatus: user.kycStatus ?? "not_started",
+    kycSubmittedAt: user.kycSubmittedAt ?? null,
+  };
 }

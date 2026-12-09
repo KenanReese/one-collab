@@ -24,6 +24,9 @@ function rowToUser(row) {
     pushToken: row.push_token,
     role: row.role ?? "user",
     accountType: row.account_type ?? "influencer",
+    kycStatus: row.kyc_status ?? "not_started",
+    kyc: row.kyc ?? {},
+    kycSubmittedAt: row.kyc_submitted_at ? row.kyc_submitted_at.toISOString() : null,
     createdAt: row.created_at.toISOString(),
   };
 }
@@ -121,18 +124,62 @@ function normalizeCampaign(workflow, campaign = {}) {
   };
 }
 
+const KYC_STATUSES = new Set(["not_started", "pending", "verified", "rejected"]);
+
+function normalizeKycSubmission(kyc) {
+  if (!kyc || typeof kyc !== "object") return null;
+  const legalName = typeof kyc.legalName === "string" ? kyc.legalName.trim() : "";
+  const dob = typeof kyc.dob === "string" ? kyc.dob.trim() : "";
+  const country = typeof kyc.country === "string" ? kyc.country.trim().toUpperCase() : "";
+  const idNumberLast4 = typeof kyc.idNumberLast4 === "string" ? kyc.idNumberLast4.trim() : "";
+  if (!legalName || !dob || !country || !idNumberLast4) {
+    throw httpError(400, "kyc.legalName, kyc.dob, kyc.country and kyc.idNumberLast4 are required.");
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
+    throw httpError(400, "kyc.dob must be YYYY-MM-DD.");
+  }
+  if (!/^[A-Z]{2}$/.test(country)) {
+    throw httpError(400, "kyc.country must be a 2-letter country code.");
+  }
+  if (!/^\d{4}$/.test(idNumberLast4)) {
+    throw httpError(400, "kyc.idNumberLast4 must be exactly 4 digits.");
+  }
+  return {
+    legalName: legalName.slice(0, 120),
+    dob,
+    country,
+    idNumberLast4,
+  };
+}
+
+function kycDecision(kycSubmission) {
+  // Mock verifier: reserve 0000 as a failed verification case that requires resubmission.
+  return kycSubmission.idNumberLast4 === "0000" ? "rejected" : "verified";
+}
+
 // ---------- users ----------
 
-export async function createUser({ name, email, password, handle }) {
+export async function createUser({ name, email, password, handle, kyc = null }) {
   const normalized = email.trim().toLowerCase();
   if (await findUserByEmail(normalized)) {
     throw httpError(409, "An account with that email already exists.");
   }
+  const kycSubmission = normalizeKycSubmission(kyc);
+  const kycStatus = kycSubmission ? kycDecision(kycSubmission) : "not_started";
   const passwordHash = await hashPassword(password);
   const { rows } = await query(
-    `INSERT INTO users (id, name, handle, email, password_hash)
-     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [randomUUID(), name.trim(), (handle ?? normalized.split("@")[0]).trim().toLowerCase(), normalized, passwordHash]
+    `INSERT INTO users (id, name, handle, email, password_hash, kyc_status, kyc, kyc_submitted_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) RETURNING *`,
+    [
+      randomUUID(),
+      name.trim(),
+      (handle ?? normalized.split("@")[0]).trim().toLowerCase(),
+      normalized,
+      passwordHash,
+      kycStatus,
+      JSON.stringify(kycSubmission ?? {}),
+      kycSubmission ? new Date() : null,
+    ]
   );
   return rowToUser(rows[0]);
 }
@@ -172,6 +219,27 @@ export async function setStripeAccount(userId, accountId) {
 
 export async function setPushToken(userId, token) {
   await query(`UPDATE users SET push_token = $2 WHERE id = $1`, [userId, token ?? null]);
+}
+
+export async function submitKyc(userId, kyc) {
+  const submission = normalizeKycSubmission(kyc);
+  const decision = kycDecision(submission);
+  const { rows } = await query(
+    `UPDATE users
+     SET kyc = $2::jsonb,
+         kyc_status = $3,
+         kyc_submitted_at = now()
+     WHERE id = $1 RETURNING *`,
+    [userId, JSON.stringify(submission), decision]
+  );
+  return rowToUser(rows[0]);
+}
+
+export async function setKycStatus(userId, status) {
+  const nextStatus = typeof status === "string" ? status.trim().toLowerCase() : "";
+  if (!KYC_STATUSES.has(nextStatus)) throw httpError(400, "Invalid kyc status.");
+  const { rows } = await query(`UPDATE users SET kyc_status = $2 WHERE id = $1 RETURNING *`, [userId, nextStatus]);
+  return rowToUser(rows[0]);
 }
 
 function rowToWalletTransaction(row) {

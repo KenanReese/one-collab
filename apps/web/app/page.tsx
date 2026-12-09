@@ -117,9 +117,16 @@ const features = [
 function PhoneFrame({ children, label }: { children: React.ReactNode; label: string }) {
   return (
     <div className="flex flex-col items-center gap-3">
-      <div className="w-60 rounded-[2.2rem] border border-white/15 bg-zinc-900 p-2.5 shadow-2xl shadow-emerald-400/5">
-        <div className="relative overflow-hidden rounded-[1.8rem] bg-zinc-950">
-          <div className="absolute left-1/2 top-2 z-10 h-4 w-20 -translate-x-1/2 rounded-full bg-zinc-900" />
+      <div className="relative w-60 rounded-[2.6rem] border border-white/20 bg-gradient-to-b from-zinc-700 via-zinc-900 to-zinc-950 p-[7px] shadow-[0_35px_80px_-25px_rgba(16,185,129,0.35)]">
+        <span className="absolute -left-[3px] top-24 h-10 w-1 rounded-full bg-zinc-500/60" />
+        <span className="absolute -left-[3px] top-40 h-16 w-1 rounded-full bg-zinc-500/60" />
+        <span className="absolute -right-[3px] top-32 h-14 w-1 rounded-full bg-zinc-500/60" />
+        <div className="relative overflow-hidden rounded-[2.15rem] border border-white/10 bg-zinc-950">
+          <div className="absolute left-1/2 top-1.5 z-20 flex h-6 w-28 -translate-x-1/2 items-center justify-center gap-1.5 rounded-full bg-zinc-900/95">
+            <span className="h-1 w-8 rounded-full bg-zinc-700" />
+            <span className="h-2 w-2 rounded-full bg-zinc-700" />
+          </div>
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-white/10 to-transparent" />
           <div className="h-[26rem] overflow-hidden px-3 pb-3 pt-9 text-left">{children}</div>
         </div>
       </div>
@@ -152,9 +159,9 @@ export default function Home() {
               The social app where booking is <span className="text-emerald-400">safe</span>.
             </h1>
             <p className="mx-auto mt-6 max-w-2xl text-lg text-zinc-400">
-              Post your work. Build a following. Chat with clients. Then lock the payment in escrow
-              until you both scan in at the meetup. One Collab is where creators get discovered{" "}
-              <span className="text-zinc-200">and</span> get paid.
+              Post your work. Build a following. Chat with clients, brands, and creators. Then lock
+              payment in escrow until both sides verify the work. One Collab is where creators get
+              discovered <span className="text-zinc-200">and</span> get paid.
             </p>
             <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
               <Link
@@ -310,6 +317,87 @@ export default function Home() {
                 🎉 You got paid — $291.00
               </p>
             </PhoneFrame>
+          </div>
+        </section>
+
+        {/* Brand x influencer */}
+        <section className="mx-auto max-w-6xl px-6 py-20">
+          <div className="grid gap-10 lg:grid-cols-[1.05fr_1fr] lg:items-center">
+            <div>
+              <p className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-400/10 px-4 py-1 text-sm font-semibold text-sky-300">
+                New workflow · Brand deals
+              </p>
+              <h2 className="mt-4 text-3xl font-bold text-white sm:text-4xl">
+                Built for brands hiring influencers
+              </h2>
+              <p className="mt-4 max-w-xl text-zinc-400">
+                Brands can safely commission ad content, influencers can deliver with confidence, and
+                payout only happens after draft approval and final verification.
+              </p>
+              <div className="mt-8 space-y-3">
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <p className="text-sm font-semibold text-white">1) Brand sends campaign brief + locks funds</p>
+                  <p className="mt-1 text-sm text-zinc-400">
+                    Fee and deposit are secured in escrow before production starts.
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <p className="text-sm font-semibold text-white">2) Influencer uploads draft for review</p>
+                  <p className="mt-1 text-sm text-zinc-400">
+                    Brand approves or requests revisions before any public post goes live.
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <p className="text-sm font-semibold text-white">3) Live content shared + dual verification</p>
+                  <p className="mt-1 text-sm text-zinc-400">
+                    Once both sides verify delivery, escrow releases automatically.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-4">
+              <figure className="group relative overflow-hidden rounded-3xl border border-white/10 bg-zinc-900 shadow-2xl shadow-zinc-900/60">
+                <Image
+                  src="/images/brand-influencer-video-call.png"
+                  alt="Brand manager and influencer reviewing campaign details together on a video call."
+                  width={1536}
+                  height={1024}
+                  className="aspect-[3/2] w-full object-cover transition duration-500 group-hover:scale-105"
+                />
+                <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/95 via-zinc-950/70 to-transparent p-5">
+                  <p className="text-sm font-semibold text-white">Live briefing on video call</p>
+                  <p className="mt-1 text-xs text-zinc-300">Align campaign goals, talking points, and deliverables in real time.</p>
+                </figcaption>
+              </figure>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <figure className="group relative overflow-hidden rounded-2xl border border-white/10 bg-zinc-900">
+                  <Image
+                    src="/images/brand-review-footage.png"
+                    alt="Influencer reviewing ad footage while brand comments and approval checklist are visible."
+                    width={1536}
+                    height={1024}
+                    className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105"
+                  />
+                  <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/95 via-zinc-950/70 to-transparent p-4">
+                    <p className="text-xs font-semibold text-white">Draft review before posting</p>
+                  </figcaption>
+                </figure>
+                <figure className="group relative overflow-hidden rounded-2xl border border-white/10 bg-zinc-900">
+                  <Image
+                    src="/images/brand-collab-workflow.png"
+                    alt="Brand and influencer completing the secure approval workflow from escrow lock to publish-ready status."
+                    width={1536}
+                    height={1024}
+                    className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105"
+                  />
+                  <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/95 via-zinc-950/70 to-transparent p-4">
+                    <p className="text-xs font-semibold text-white">Escrow → approve → publish workflow</p>
+                  </figcaption>
+                </figure>
+              </div>
+            </div>
           </div>
         </section>
 

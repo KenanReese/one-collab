@@ -8,7 +8,15 @@ import { Nav, Footer } from "@/components/chrome";
 
 export default function SignupPage() {
   const router = useRouter();
-  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    legalName: "",
+    dob: "",
+    country: "US",
+    idNumberLast4: "",
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -17,9 +25,19 @@ export default function SignupPage() {
     setError(null);
     setBusy(true);
     try {
-      const { token } = await api.register(form);
+      const { token, user } = await api.register({
+        name: form.name,
+        email: form.email,
+        password: form.password,
+        kyc: {
+          legalName: form.legalName,
+          dob: form.dob,
+          country: form.country.toUpperCase(),
+          idNumberLast4: form.idNumberLast4,
+        },
+      });
       session.save(token);
-      router.push("/app");
+      router.push(user.kycStatus === "verified" ? "/app" : "/kyc");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
       setBusy(false);
@@ -33,9 +51,10 @@ export default function SignupPage() {
         <div className="w-full max-w-md">
           <h1 className="text-3xl font-bold text-white">Create your account</h1>
           <p className="mt-2 text-zinc-400">
-            Free to join. Your demo wallet starts with $500 so you can try a protected collab right away.
+            Free to join. Complete a quick identity check so brands and creators can collaborate safely.
           </p>
           <form onSubmit={submit} className="mt-8 space-y-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-300">Account</p>
             <Field
               label="Full name"
               value={form.name}
@@ -56,6 +75,43 @@ export default function SignupPage() {
               onChange={(v) => setForm({ ...form, password: v })}
               placeholder="••••••••"
             />
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-300">KYC verification</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                We use this to reduce fraud and protect payouts. Only your last 4 ID digits are stored.
+              </p>
+              <div className="mt-3 space-y-3">
+                <Field
+                  label="Legal name (as on ID)"
+                  value={form.legalName}
+                  onChange={(v) => setForm({ ...form, legalName: v })}
+                  placeholder="Ava Marie Artist"
+                />
+                <Field
+                  label="Date of birth"
+                  type="date"
+                  value={form.dob}
+                  onChange={(v) => setForm({ ...form, dob: v })}
+                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Country code"
+                    value={form.country}
+                    onChange={(v) => setForm({ ...form, country: v.toUpperCase().slice(0, 2) })}
+                    placeholder="US"
+                    maxLength={2}
+                  />
+                  <Field
+                    label="ID number (last 4)"
+                    value={form.idNumberLast4}
+                    onChange={(v) => setForm({ ...form, idNumberLast4: v.replace(/\D/g, "").slice(0, 4) })}
+                    placeholder="1234"
+                    inputMode="numeric"
+                    maxLength={4}
+                  />
+                </div>
+              </div>
+            </div>
             {error && (
               <p className="rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">
                 {error}
@@ -88,12 +144,16 @@ function Field({
   onChange,
   type = "text",
   placeholder,
+  maxLength,
+  inputMode,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   type?: string;
   placeholder?: string;
+  maxLength?: number;
+  inputMode?: "text" | "search" | "email" | "tel" | "url" | "none" | "numeric" | "decimal";
 }) {
   return (
     <label className="block">
@@ -103,6 +163,8 @@ function Field({
         required
         value={value}
         placeholder={placeholder}
+        maxLength={maxLength}
+        inputMode={inputMode}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-zinc-500 outline-none transition focus:border-emerald-400/60"
       />

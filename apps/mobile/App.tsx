@@ -20,6 +20,7 @@ import { CreateEventScreen, TicketScanScreen } from "./src/screens/EventScreens"
 import { CreateScreen } from "./src/screens/CreateScreen";
 import { SearchScreen } from "./src/screens/SearchScreen";
 import { WalletScreen, WalletTransactionsScreen } from "./src/screens/WalletScreens";
+import { KycScreen } from "./src/screens/KycScreen";
 
 type Tab = "feed" | "wallet" | "collabs" | "messages";
 
@@ -133,17 +134,21 @@ function Root() {
       <>
         <StatusBar style="light" />
         <AuthScreen
-          onSignedIn={async (t) => {
+          onSignedIn={async (t, signedInUser) => {
             setToken(t);
             registerForPush(t);
-            try {
-              const { user } = await api.me(t);
-              setMe(user);
-            } catch {
-              // profile loads lazily
-            }
+            setMe(signedInUser);
           }}
         />
+      </>
+    );
+  }
+
+  if (me.kycStatus !== "verified") {
+    return (
+      <>
+        <StatusBar style="light" />
+        <KycScreen token={token} user={me} onUpdated={setMe} onSignedOut={signedOut} />
       </>
     );
   }

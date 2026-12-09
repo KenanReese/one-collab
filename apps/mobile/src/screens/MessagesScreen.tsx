@@ -14,14 +14,31 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
+import * as WebBrowser from "expo-web-browser";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { absUrl, api, type Conversation, type GifResult, type Message, type PublicUser } from "../api";
+import {
+  absUrl,
+  api,
+  buildCallEventBody,
+  buildCallInviteBody,
+  makeCallRoomId,
+  makeCallUrl,
+  parseCallEvent,
+  parseCallInvite,
+  type ChatCallEventKind,
+  type ChatCallType,
+  type Conversation,
+  type GifResult,
+  type Message,
+  type PublicUser,
+} from "../api";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Card, ErrorBanner } from "../components";
 import { colors } from "../theme";
 
 type ChatMediaDraft = { base64DataUrl: string; mediaType: "image" | "video" | "gif"; previewUri: string };
 type ChatGifDraft = { mediaUrl: string; previewUri: string; mediaType: "gif" };
+const CALL_RINGING_MS = 45_000;
 
 async function pickChatMedia(): Promise<ChatMediaDraft | null> {
   const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -75,6 +92,18 @@ export function MessagesScreen({
   const [error, setError] = useState<string | null>(null);
 
   function previewText(m: Message) {
+    const event = parseCallEvent(m.body);
+    if (event) {
+      if (event.kind === "joined") return `${m.mine ? "You: " : ""}${event.type === "video" ? "🎥 Joined video call" : "📞 Joined voice call"}`;
+      return `${m.mine ? "You: " : ""}${event.type === "video" ? "🎥 Missed video call" : "📞 Missed voice call"}`;
+    }
+    const invite = parseCallInvite(m.body);
+    if (invite) {
+      const ageMs = Date.now() - new Date(invite.startedAt).getTime();
+      const ringing = ageMs <= CALL_RINGING_MS;
+      if (ringing) return `${m.mine ? "You: " : ""}${invite.type === "video" ? "🎥 Video call ringing…" : "📞 Voice call ringing…"}`;
+      return `${m.mine ? "You: " : ""}${invite.type === "video" ? "🎥 Missed video call" : "📞 Missed voice call"}`;
+    }
     if (m.body) return `${m.mine ? "You: " : ""}${m.body}`;
     if (m.media?.type === "video") return `${m.mine ? "You: " : ""}🎬 Video`;
     if (m.media?.type === "gif") return `${m.mine ? "You: " : ""}✨ GIF`;
@@ -242,6 +271,55 @@ export function ChatScreen({
     }
   }
 
+  async function openCallUrl(url: string) {
+    await WebBrowser.openBrowserAsync(url);
+  }
+
+  async function startCall(type: ChatCallType) {
+    const room = makeCallRoomId(user.id);
+    const url = makeCallUrl(room, type);
+    const body = buildCallInviteBody(type, room, url);
+    try {
+      const { message } = await api.sendMessage(token, user.id, { body });
+      setMessages((prev) => [...prev, message]);
+      await openCallUrl(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start call.");
+    }
+  }
+
+  async function sendCallEvent(kind: ChatCallEventKind, type: ChatCallType, room: string) {
+    await api.sendMessage(token, user.id, { body: buildCallEventBody(kind, type, room) });
+  }
+
+  async function joinCall(invite: { type: ChatCallType; room: string; url: string }) {
+    try {
+      await sendCallEvent("joined", invite.type, invite.room);
+    } catch {
+      // don't block join on status event errors
+    }
+    await openCallUrl(invite.url);
+  }
+
+  async function markMissed(invite: { type: ChatCallType; room: string }) {
+    try {
+      await sendCallEvent("missed", invite.type, invite.room);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update call status.");
+    }
+  }
+
+  function inviteStatus(invite: { room: string; startedAt: string }): "ringing" | "joined" | "missed" {
+    const roomEvents = messages
+      .map((m) => parseCallEvent(m.body))
+      .filter((e): e is NonNullable<ReturnType<typeof parseCallEvent>> => Boolean(e && e.room === invite.room));
+    if (roomEvents.some((e) => e.kind === "joined")) return "joined";
+    if (roomEvents.some((e) => e.kind === "missed")) return "missed";
+    const ageMs = Date.now() - new Date(invite.startedAt).getTime();
+    return ageMs <= CALL_RINGING_MS ? "ringing" : "missed";
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -254,6 +332,14 @@ export function ChatScreen({
         </Text>
         <Avatar user={user} size={32} />
         <Text style={[styles.name, { marginLeft: 10 }]}>@{user.handle}</Text>
+        <View style={styles.callActions}>
+          <Pressable style={styles.callBtn} onPress={() => startCall("voice")}>
+            <Text style={styles.callBtnText}>📞</Text>
+          </Pressable>
+          <Pressable style={styles.callBtn} onPress={() => startCall("video")}>
+            <Text style={styles.callBtnText}>🎥</Text>
+          </Pressable>
+        </View>
       </View>
       <ErrorBanner message={error} />
       <FlatList
@@ -276,7 +362,50 @@ export function ChatScreen({
               </View>
             )}
             {item.media && <MediaBubble messageMedia={item.media} />}
-            {!!item.body && <Text style={{ color: item.mine ? "#09090b" : colors.text, fontSize: 15 }}>{item.body}</Text>}
+            {(() => {
+              const event = parseCallEvent(item.body);
+              if (event) {
+                return (
+                  <Text style={{ color: item.mine ? "rgba(9,9,11,0.8)" : colors.muted, fontSize: 13, fontWeight: "700" }}>
+                    {event.kind === "joined"
+                      ? event.type === "video"
+                        ? "🎥 Joined video call"
+                        : "📞 Joined voice call"
+                      : event.type === "video"
+                      ? "🎥 Missed video call"
+                      : "📞 Missed voice call"}
+                  </Text>
+                );
+              }
+              const invite = parseCallInvite(item.body);
+              if (!invite) {
+                return !!item.body ? (
+                  <Text style={{ color: item.mine ? "#09090b" : colors.text, fontSize: 15 }}>{item.body}</Text>
+                ) : null;
+              }
+              const status = inviteStatus(invite);
+              return (
+                <View style={[styles.callInviteCard, item.mine ? styles.callInviteMine : styles.callInviteTheirs]}>
+                  <Text style={[styles.callInviteTitle, { color: item.mine ? "#09090b" : colors.text }]}>
+                    {invite.type === "video" ? "🎥 Video call" : "📞 Voice call"} ·{" "}
+                    {status === "ringing" ? "Ringing…" : status === "joined" ? "Connected" : "Missed"}
+                  </Text>
+                  <View style={styles.callInviteActions}>
+                    <Pressable
+                      style={[styles.joinCallBtn, item.mine ? styles.joinCallBtnMine : styles.joinCallBtnTheirs]}
+                      onPress={() => joinCall(invite)}
+                    >
+                      <Text style={[styles.joinCallBtnText, { color: item.mine ? colors.accent : "#09090b" }]}>Join call</Text>
+                    </Pressable>
+                    {!item.mine && status === "ringing" && (
+                      <Pressable style={styles.missedBtn} onPress={() => markMissed(invite)}>
+                        <Text style={styles.missedBtnText}>Mark missed</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              );
+            })()}
           </View>
         )}
       />
@@ -451,6 +580,18 @@ const styles = StyleSheet.create({
   },
   unreadBadgeText: { color: "#fff", fontSize: 11, fontWeight: "800" },
   chatHeader: { alignItems: "center", flexDirection: "row", marginBottom: 8 },
+  callActions: { flexDirection: "row", gap: 8, marginLeft: "auto" },
+  callBtn: {
+    alignItems: "center",
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 10,
+    borderWidth: 1,
+    height: 34,
+    justifyContent: "center",
+    width: 34,
+  },
+  callBtnText: { fontSize: 15 },
   back: { color: colors.accent, fontSize: 16, marginRight: 14 },
   bubble: {
     borderRadius: 16,
@@ -461,6 +602,29 @@ const styles = StyleSheet.create({
   },
   mine: { alignSelf: "flex-end", backgroundColor: colors.accent },
   theirs: { alignSelf: "flex-start", backgroundColor: colors.card },
+  callInviteCard: { gap: 8 },
+  callInviteMine: {},
+  callInviteTheirs: {},
+  callInviteTitle: { fontSize: 13, fontWeight: "700" },
+  callInviteActions: { alignItems: "center", flexDirection: "row", gap: 8 },
+  joinCallBtn: {
+    alignItems: "center",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    width: 88,
+  },
+  joinCallBtnMine: { backgroundColor: "#09090b" },
+  joinCallBtnTheirs: { backgroundColor: colors.accent },
+  joinCallBtnText: { fontSize: 12, fontWeight: "800" },
+  missedBtn: {
+    borderColor: colors.border,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  missedBtnText: { color: colors.text, fontSize: 12, fontWeight: "700" },
   storyRef: { alignItems: "center", flexDirection: "row", gap: 8, marginBottom: 6 },
   storyThumb: { borderRadius: 6, height: 44, width: 32 },
   mediaBubble: { borderRadius: 10, height: 170, marginBottom: 6, width: 170 },

@@ -2,8 +2,26 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { absUrl, api, fileToBase64, type Conversation, type GifResult, type Message, type PublicUser } from "@/lib/api";
+import {
+  absUrl,
+  api,
+  buildCallEventBody,
+  buildCallInviteBody,
+  fileToBase64,
+  makeCallRoomId,
+  makeCallUrl,
+  parseCallEvent,
+  parseCallInvite,
+  type ChatCallEventKind,
+  type ChatCallType,
+  type Conversation,
+  type GifResult,
+  type Message,
+  type PublicUser,
+} from "@/lib/api";
 import { AppShell, ErrorNote, Spinner, UserAvatar, useAuth } from "@/components/app-shell";
+
+const CALL_RINGING_MS = 45_000;
 
 export default function MessagesPage() {
   return (
@@ -134,7 +152,73 @@ function MessagesInner() {
     }
   }
 
+  function openCallUrl(url: string) {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  async function startCall(type: ChatCallType) {
+    if (!token || !active) return;
+    const room = makeCallRoomId(active.id);
+    const url = makeCallUrl(room, type);
+    const body = buildCallInviteBody(type, room, url);
+    try {
+      const { message } = await api.sendMessage(token, active.id, { body });
+      setMessages((prev) => [...prev, message]);
+      refreshConvos();
+      openCallUrl(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start call.");
+    }
+  }
+
+  async function sendCallEvent(kind: ChatCallEventKind, type: ChatCallType, room: string) {
+    if (!token || !active) return;
+    await api.sendMessage(token, active.id, { body: buildCallEventBody(kind, type, room) });
+  }
+
+  async function joinCall(invite: { type: ChatCallType; room: string; url: string }) {
+    try {
+      await sendCallEvent("joined", invite.type, invite.room);
+      refreshConvos();
+    } catch {
+      // don't block join on status event errors
+    }
+    openCallUrl(invite.url);
+  }
+
+  async function declineCall(invite: { type: ChatCallType; room: string }) {
+    try {
+      await sendCallEvent("missed", invite.type, invite.room);
+      await refreshThread();
+      refreshConvos();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update call status.");
+    }
+  }
+
+  function inviteStatus(invite: { room: string; startedAt: string }): "ringing" | "joined" | "missed" {
+    const roomEvents = messages
+      .map((m) => parseCallEvent(m.body))
+      .filter((e): e is NonNullable<ReturnType<typeof parseCallEvent>> => Boolean(e && e.room === invite.room));
+    if (roomEvents.some((e) => e.kind === "joined")) return "joined";
+    if (roomEvents.some((e) => e.kind === "missed")) return "missed";
+    const ageMs = Date.now() - new Date(invite.startedAt).getTime();
+    return ageMs <= CALL_RINGING_MS ? "ringing" : "missed";
+  }
+
   function previewText(m: Message) {
+    const event = parseCallEvent(m.body);
+    if (event) {
+      if (event.kind === "joined") return `${m.mine ? "You: " : ""}${event.type === "video" ? "🎥 Joined video call" : "📞 Joined voice call"}`;
+      return `${m.mine ? "You: " : ""}${event.type === "video" ? "🎥 Missed video call" : "📞 Missed voice call"}`;
+    }
+    const invite = parseCallInvite(m.body);
+    if (invite) {
+      const ageMs = Date.now() - new Date(invite.startedAt).getTime();
+      const ringing = ageMs <= CALL_RINGING_MS;
+      if (ringing) return `${m.mine ? "You: " : ""}${invite.type === "video" ? "🎥 Video call ringing…" : "📞 Voice call ringing…"}`;
+      return `${m.mine ? "You: " : ""}${invite.type === "video" ? "🎥 Missed video call" : "📞 Missed voice call"}`;
+    }
     if (m.body) return `${m.mine ? "You: " : ""}${m.body}`;
     if (m.media?.type === "video") return `${m.mine ? "You: " : ""}🎬 Video`;
     if (m.media?.type === "gif") return `${m.mine ? "You: " : ""}✨ GIF`;
@@ -232,6 +316,22 @@ function MessagesInner() {
                 <div className="flex items-center gap-3 border-b border-white/10 px-5 py-3">
                   <UserAvatar user={active} size={34} />
                   <p className="font-bold text-white">@{active.handle}</p>
+                  <div className="ml-auto flex items-center gap-2">
+                    <button
+                      onClick={() => startCall("voice")}
+                      className="rounded-lg border border-white/15 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/5"
+                      title="Start voice call"
+                    >
+                      📞 Voice
+                    </button>
+                    <button
+                      onClick={() => startCall("video")}
+                      className="rounded-lg border border-white/15 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/5"
+                      title="Start video call"
+                    >
+                      🎥 Video
+                    </button>
+                  </div>
                 </div>
                 <div className="flex-1 space-y-2 overflow-y-auto p-5">
                   {messages.map((m) => (
@@ -261,7 +361,53 @@ function MessagesInner() {
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={absUrl(m.media.url) ?? ""} alt="Attachment" className="mb-1.5 max-h-72 w-56 rounded-lg object-cover" />
                       )}
-                      {m.body}
+                      {(() => {
+                        const event = parseCallEvent(m.body);
+                        if (event) {
+                          return (
+                            <p className={`text-xs font-semibold ${m.mine ? "text-zinc-800" : "text-zinc-300"}`}>
+                              {event.kind === "joined"
+                                ? event.type === "video"
+                                  ? "🎥 Joined video call"
+                                  : "📞 Joined voice call"
+                                : event.type === "video"
+                                ? "🎥 Missed video call"
+                                : "📞 Missed voice call"}
+                            </p>
+                          );
+                        }
+                        const invite = parseCallInvite(m.body);
+                        if (!invite) return m.body;
+                        const status = inviteStatus(invite);
+                        return (
+                          <div className="space-y-2">
+                            <p className={`text-xs font-semibold ${m.mine ? "text-zinc-800" : "text-zinc-300"}`}>
+                              {invite.type === "video" ? "🎥 Video call" : "📞 Voice call"} ·{" "}
+                              {status === "ringing" ? "Ringing…" : status === "joined" ? "Connected" : "Missed"}
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => joinCall(invite)}
+                                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                                  m.mine
+                                    ? "bg-zinc-950 text-emerald-300 hover:bg-zinc-900"
+                                    : "bg-emerald-400 text-zinc-950 hover:bg-emerald-300"
+                                }`}
+                              >
+                                Join call
+                              </button>
+                              {!m.mine && status === "ringing" && (
+                                <button
+                                  onClick={() => declineCall(invite)}
+                                  className="rounded-lg border border-white/20 px-3 py-1.5 text-xs font-bold text-zinc-200 transition hover:bg-white/10"
+                                >
+                                  Mark missed
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))}
                   <div ref={bottomRef} />

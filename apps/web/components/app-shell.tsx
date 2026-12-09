@@ -19,6 +19,10 @@ export function useAuth() {
     }
     try {
       const { user } = await api.me(t);
+      if (user.kycStatus !== "verified") {
+        router.push("/kyc");
+        return;
+      }
       setUser(user);
       setToken(t);
     } catch (err) {

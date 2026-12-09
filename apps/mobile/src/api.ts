@@ -29,6 +29,15 @@ export type User = {
   bio?: string;
   avatarUrl?: string | null;
   accountType?: "influencer" | "brand" | "both";
+  kycStatus?: "not_started" | "pending" | "verified" | "rejected";
+  kycSubmittedAt?: string | null;
+};
+
+export type KycSubmission = {
+  legalName: string;
+  dob: string;
+  country: string;
+  idNumberLast4: string;
 };
 
 export type PublicUser = {
@@ -92,6 +101,26 @@ export type Message = {
   story?: { id: string; mediaUrl: string; mediaType: "image" | "video" } | null;
   createdAt: string;
 };
+
+export type ChatCallType = "voice" | "video";
+export type ChatCallInvite = {
+  v: 1;
+  type: ChatCallType;
+  room: string;
+  url: string;
+  startedAt: string;
+};
+export type ChatCallEventKind = "joined" | "missed";
+export type ChatCallEvent = {
+  v: 1;
+  kind: ChatCallEventKind;
+  type: ChatCallType;
+  room: string;
+  at: string;
+};
+
+const CALL_INVITE_PREFIX = "OC_CALL_INVITE:";
+const CALL_EVENT_PREFIX = "OC_CALL_EVENT:";
 
 export type Conversation = {
   user: PublicUser;
@@ -331,7 +360,7 @@ async function request<T>(
 }
 
 export const api = {
-  register: (body: { name: string; email: string; password: string }) =>
+  register: (body: { name: string; email: string; password: string; kyc?: KycSubmission }) =>
     request<{ token: string; user: User }>("/api/auth/register", { method: "POST", body }),
   login: (body: { email: string; password: string }) =>
     request<{ token: string; user: User }>("/api/auth/login", { method: "POST", body }),
@@ -388,6 +417,8 @@ export const api = {
     request<{ comments: Comment[] }>(`/api/posts/${postId}/comments`, { token }),
   addComment: (token: string, postId: string, body: string) =>
     request<{ comment: Comment }>(`/api/posts/${postId}/comments`, { method: "POST", token, body: { body } }),
+  submitKyc: (token: string, kyc: KycSubmission) =>
+    request<{ user: User }>("/api/users/me/kyc", { method: "POST", token, body: { kyc } }),
   registerPushToken: (token: string, pushToken: string) =>
     request<{ ok: boolean }>("/api/users/me/push-token", { method: "POST", token, body: { token: pushToken } }),
   openDispute: (token: string, id: string, reason: string) =>
@@ -498,6 +529,92 @@ export const api = {
       body: { token: scannedToken },
     }),
 };
+
+export function makeCallRoomId(peerId: string) {
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return `oc-${peerId.slice(0, 8)}-${Date.now().toString(36)}-${suffix}`;
+}
+
+export function makeCallUrl(room: string, type: ChatCallType) {
+  const safeRoom = encodeURIComponent(room.toLowerCase());
+  const config =
+    type === "voice"
+      ? "#config.prejoinPageEnabled=false&config.startWithAudioMuted=false&config.startWithVideoMuted=true"
+      : "#config.prejoinPageEnabled=false";
+  return `https://meet.jit.si/${safeRoom}${config}`;
+}
+
+export function buildCallInviteBody(type: ChatCallType, room: string, url: string) {
+  const payload: ChatCallInvite = {
+    v: 1,
+    type,
+    room,
+    url,
+    startedAt: new Date().toISOString(),
+  };
+  return `${CALL_INVITE_PREFIX}${JSON.stringify(payload)}`;
+}
+
+export function parseCallInvite(body: string | null | undefined): ChatCallInvite | null {
+  if (!body || !body.startsWith(CALL_INVITE_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(body.slice(CALL_INVITE_PREFIX.length)) as Partial<ChatCallInvite>;
+    if (
+      parsed?.v === 1 &&
+      (parsed.type === "voice" || parsed.type === "video") &&
+      typeof parsed.room === "string" &&
+      typeof parsed.url === "string" &&
+      typeof parsed.startedAt === "string"
+    ) {
+      return {
+        v: 1,
+        type: parsed.type,
+        room: parsed.room,
+        url: parsed.url,
+        startedAt: parsed.startedAt,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function buildCallEventBody(kind: ChatCallEventKind, type: ChatCallType, room: string) {
+  const payload: ChatCallEvent = {
+    v: 1,
+    kind,
+    type,
+    room,
+    at: new Date().toISOString(),
+  };
+  return `${CALL_EVENT_PREFIX}${JSON.stringify(payload)}`;
+}
+
+export function parseCallEvent(body: string | null | undefined): ChatCallEvent | null {
+  if (!body || !body.startsWith(CALL_EVENT_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(body.slice(CALL_EVENT_PREFIX.length)) as Partial<ChatCallEvent>;
+    if (
+      parsed?.v === 1 &&
+      (parsed.kind === "joined" || parsed.kind === "missed") &&
+      (parsed.type === "voice" || parsed.type === "video") &&
+      typeof parsed.room === "string" &&
+      typeof parsed.at === "string"
+    ) {
+      return {
+        v: 1,
+        kind: parsed.kind,
+        type: parsed.type,
+        room: parsed.room,
+        at: parsed.at,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 const TOKEN_KEY = "oc_token";
 

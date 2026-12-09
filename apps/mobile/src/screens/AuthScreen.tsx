@@ -1,25 +1,49 @@
 import React, { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
-import { api, session } from "../api";
+import { api, session, type User } from "../api";
 import { Button, ErrorBanner, Input, OCLogo } from "../components";
 import { colors } from "../theme";
 
-export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string) => void }) {
+export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string, user: User) => void }) {
   const [mode, setMode] = useState<"login" | "register">("register");
-  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    legalName: "",
+    dob: "",
+    country: "US",
+    idNumberLast4: "",
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit() {
     setError(null);
+    if (mode === "register") {
+      if (!form.legalName.trim() || !form.dob.trim() || !form.country.trim() || form.idNumberLast4.trim().length !== 4) {
+        setError("Complete all KYC fields to create your account.");
+        return;
+      }
+    }
     setBusy(true);
     try {
-      const { token } =
+      const { token, user } =
         mode === "register"
-          ? await api.register(form)
+          ? await api.register({
+              name: form.name,
+              email: form.email,
+              password: form.password,
+              kyc: {
+                legalName: form.legalName,
+                dob: form.dob,
+                country: form.country.toUpperCase(),
+                idNumberLast4: form.idNumberLast4,
+              },
+            })
           : await api.login({ email: form.email, password: form.password });
       await session.save(token);
-      onSignedIn(token);
+      onSignedIn(token, user);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
       setBusy(false);
@@ -43,13 +67,57 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string) => void
         <View style={{ marginTop: 32 }}>
           <ErrorBanner message={error} />
           {mode === "register" && (
-            <Input
-              label="Full name"
-              placeholder="Ava Artist"
-              autoCapitalize="words"
-              value={form.name}
-              onChangeText={(name) => setForm({ ...form, name })}
-            />
+            <>
+              <Input
+                label="Full name"
+                placeholder="Ava Artist"
+                autoCapitalize="words"
+                value={form.name}
+                onChangeText={(name) => setForm({ ...form, name })}
+              />
+              <View style={styles.kycCard}>
+                <Text style={styles.kycTitle}>KYC verification</Text>
+                <Text style={styles.kycNote}>
+                  Quick identity check for safer payouts and protected collaborations.
+                </Text>
+                <Input
+                  label="Legal name (as on ID)"
+                  placeholder="Ava Marie Artist"
+                  autoCapitalize="words"
+                  value={form.legalName}
+                  onChangeText={(legalName) => setForm({ ...form, legalName })}
+                />
+                <Input
+                  label="Date of birth (YYYY-MM-DD)"
+                  placeholder="1997-08-22"
+                  autoCapitalize="none"
+                  value={form.dob}
+                  onChangeText={(dob) => setForm({ ...form, dob })}
+                />
+                <View style={styles.kycRow}>
+                  <View style={{ flex: 1 }}>
+                    <Input
+                      label="Country"
+                      placeholder="US"
+                      autoCapitalize="characters"
+                      value={form.country}
+                      onChangeText={(country) => setForm({ ...form, country: country.toUpperCase().slice(0, 2) })}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Input
+                      label="ID last 4"
+                      placeholder="1234"
+                      keyboardType="number-pad"
+                      value={form.idNumberLast4}
+                      onChangeText={(idNumberLast4) =>
+                        setForm({ ...form, idNumberLast4: idNumberLast4.replace(/\D/g, "").slice(0, 4) })
+                      }
+                    />
+                  </View>
+                </View>
+              </View>
+            </>
           )}
           <Input
             label="Email"
@@ -93,5 +161,17 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   subtitle: { color: colors.muted, fontSize: 15, marginTop: 8, textAlign: "center" },
+  kycCard: {
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 8,
+    marginTop: 6,
+    padding: 12,
+  },
+  kycTitle: { color: colors.text, fontSize: 13, fontWeight: "800", marginBottom: 4, textTransform: "uppercase" },
+  kycNote: { color: colors.muted, fontSize: 12, marginBottom: 10 },
+  kycRow: { flexDirection: "row", gap: 10 },
   switch: { color: colors.accent, marginTop: 18, textAlign: "center" },
 });

@@ -17,9 +17,9 @@ export default function LoginPage() {
     setError(null);
     setBusy(true);
     try {
-      const { token } = await api.login(form);
+      const { token, user } = await api.login(form);
       session.save(token);
-      router.push("/app");
+      router.push(user.kycStatus === "verified" ? "/app" : "/kyc");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
       setBusy(false);
