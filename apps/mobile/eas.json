@@ -10,13 +10,13 @@
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_OC_API_URL": "https://REPLACE-WITH-YOUR-API.onrender.com"
+        "EXPO_PUBLIC_OC_API_URL": "https://api.one-collab.app"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_OC_API_URL": "https://REPLACE-WITH-YOUR-API.onrender.com"
+        "EXPO_PUBLIC_OC_API_URL": "https://api.one-collab.app"
       }
     }
   },

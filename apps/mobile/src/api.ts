@@ -4,18 +4,20 @@ import Constants from "expo-constants";
 /**
  * Resolve the API base URL:
  * 1. EXPO_PUBLIC_OC_API_URL env var if set
- * 2. The Metro bundler host (your dev machine's LAN IP) on port 4000
- * 3. localhost fallback
+ * 2. In development, the Metro bundler host (your dev machine's LAN IP) on port 4000
+ * 3. Production API fallback
  */
 function resolveBase(): string {
   const env = process.env.EXPO_PUBLIC_OC_API_URL;
   if (env) return env;
-  const hostUri = Constants.expoConfig?.hostUri;
-  if (hostUri) {
-    const host = hostUri.split(":")[0];
-    return `http://${host}:4000`;
+  if (__DEV__) {
+    const hostUri = Constants.expoConfig?.hostUri;
+    if (hostUri) {
+      const host = hostUri.split(":")[0];
+      return `http://${host}:4000`;
+    }
   }
-  return "http://localhost:4000";
+  return "https://api.one-collab.app";
 }
 
 export const API_BASE = resolveBase();

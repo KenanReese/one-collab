@@ -60,8 +60,8 @@ cd apps/mobile
 eas login
 ```
 
-Edit [eas.json](./apps/mobile/eas.json): replace `REPLACE-WITH-YOUR-API.onrender.com` with your
-Render URL. Then:
+Verify [eas.json](./apps/mobile/eas.json) sets `EXPO_PUBLIC_OC_API_URL` to your live API URL
+(currently `https://api.one-collab.app`). Then:
 
 ```bash
 eas build --profile preview --platform android   # installable APK for testing
