@@ -1,11 +1,11 @@
 import React, { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, session, type User } from "../api";
 import { Button, ErrorBanner, Input, OCLogo } from "../components";
 import { colors } from "../theme";
 
 export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string, user: User) => void }) {
-  const [mode, setMode] = useState<"login" | "register">("register");
+  const [mode, setMode] = useState<"login" | "register">("login");
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -20,7 +20,15 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string, user: U
 
   async function submit() {
     setError(null);
+    if (!form.email.trim() || !form.password.trim()) {
+      setError("Enter your email and password.");
+      return;
+    }
     if (mode === "register") {
+      if (!form.name.trim()) {
+        setError("Enter your full name.");
+        return;
+      }
       if (!form.legalName.trim() || !form.dob.trim() || !form.country.trim() || form.idNumberLast4.trim().length !== 4) {
         setError("Complete all KYC fields to create your account.");
         return;
@@ -61,10 +69,32 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string, user: U
         </View>
         <Text style={styles.title}>One Collab</Text>
         <Text style={styles.subtitle}>
-          Lock the deposit. Set the schedule. Scan in together. Get paid.
+          {mode === "login"
+            ? "Sign in to your account and keep collaborating."
+            : "Create your account to lock deposits and collaborate safely."}
         </Text>
 
         <View style={{ marginTop: 32 }}>
+          <View style={styles.modeRow}>
+            <Pressable
+              style={[styles.modeButton, mode === "login" && styles.modeButtonActive]}
+              onPress={() => {
+                setMode("login");
+                setError(null);
+              }}
+            >
+              <Text style={[styles.modeLabel, mode === "login" && styles.modeLabelActive]}>Sign in</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.modeButton, mode === "register" && styles.modeButtonActive]}
+              onPress={() => {
+                setMode("register");
+                setError(null);
+              }}
+            >
+              <Text style={[styles.modeLabel, mode === "register" && styles.modeLabelActive]}>Create account</Text>
+            </Pressable>
+          </View>
           <ErrorBanner message={error} />
           {mode === "register" && (
             <>
@@ -161,6 +191,32 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   subtitle: { color: colors.muted, fontSize: 15, marginTop: 8, textAlign: "center" },
+  modeRow: {
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    marginBottom: 14,
+    padding: 4,
+  },
+  modeButton: {
+    alignItems: "center",
+    borderRadius: 8,
+    flex: 1,
+    paddingVertical: 10,
+  },
+  modeButtonActive: {
+    backgroundColor: colors.accent,
+  },
+  modeLabel: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  modeLabelActive: {
+    color: "#09090b",
+  },
   kycCard: {
     backgroundColor: colors.card,
     borderColor: colors.border,

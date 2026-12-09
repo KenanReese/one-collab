@@ -208,6 +208,13 @@ export default function Home() {
               >
                 Create your free account
               </Link>
+              <a
+                href="/downloads/one-collab-android-arm64-v2.apk"
+                download
+                className="rounded-xl border border-emerald-300/50 px-8 py-4 text-lg font-semibold text-emerald-200 transition hover:bg-emerald-300/10"
+              >
+                Download Android APK
+              </a>
               <Link
                 href="/#the-app"
                 className="rounded-xl border border-white/15 px-8 py-4 text-lg font-semibold text-white transition hover:bg-white/5"
@@ -560,12 +567,24 @@ export default function Home() {
             <p className="mt-3 text-zinc-400">
               Sign up free, then do everything in the app — post your work, chat, book, scan in, get paid.
             </p>
-            <Link
-              href="/signup"
-              className="mt-8 inline-block rounded-xl bg-emerald-400 px-8 py-4 text-lg font-bold text-zinc-950 transition hover:bg-emerald-300"
-            >
-              Join One Collab
-            </Link>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+              <Link
+                href="/signup"
+                className="inline-block rounded-xl bg-emerald-400 px-8 py-4 text-lg font-bold text-zinc-950 transition hover:bg-emerald-300"
+              >
+                Join One Collab
+              </Link>
+              <a
+                href="/downloads/one-collab-android-arm64-v2.apk"
+                download
+                className="inline-block rounded-xl border border-white/20 px-8 py-4 text-lg font-semibold text-white transition hover:bg-white/10"
+              >
+                Get Android APK
+              </a>
+            </div>
+            <p className="mt-3 text-xs text-zinc-500">
+              Android 64-bit (arm64-v8a). You may need to allow installs from this source.
+            </p>
           </div>
         </section>
       </main>

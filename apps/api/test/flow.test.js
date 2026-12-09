@@ -9,6 +9,7 @@ import { initSchema, closeDb, query } from "../src/db.js";
 // Fast hashing + deterministic signing for tests.
 process.env.BCRYPT_ROUNDS = "4";
 process.env.JWT_SECRET = "test-secret";
+process.env.SIGNUP_BONUS_CENTS = "50000";
 delete process.env.STRIPE_SECRET_KEY; // always exercise the mock provider
 
 const PG_PORT = 5519;

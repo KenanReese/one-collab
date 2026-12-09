@@ -126,6 +126,12 @@ function normalizeCampaign(workflow, campaign = {}) {
 
 const KYC_STATUSES = new Set(["not_started", "pending", "verified", "rejected"]);
 
+function signupBonusCents() {
+  const parsed = Number(process.env.SIGNUP_BONUS_CENTS);
+  if (!Number.isInteger(parsed) || parsed < 0) return 500;
+  return parsed;
+}
+
 function normalizeKycSubmission(kyc) {
   if (!kyc || typeof kyc !== "object") return null;
   const legalName = typeof kyc.legalName === "string" ? kyc.legalName.trim() : "";
@@ -167,15 +173,17 @@ export async function createUser({ name, email, password, handle, kyc = null }) 
   const kycSubmission = normalizeKycSubmission(kyc);
   const kycStatus = kycSubmission ? kycDecision(kycSubmission) : "not_started";
   const passwordHash = await hashPassword(password);
+  const bonusCents = signupBonusCents();
   const { rows } = await query(
-    `INSERT INTO users (id, name, handle, email, password_hash, kyc_status, kyc, kyc_submitted_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) RETURNING *`,
+    `INSERT INTO users (id, name, handle, email, password_hash, balance_cents, kyc_status, kyc, kyc_submitted_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9) RETURNING *`,
     [
       randomUUID(),
       name.trim(),
       (handle ?? normalized.split("@")[0]).trim().toLowerCase(),
       normalized,
       passwordHash,
+      bonusCents,
       kycStatus,
       JSON.stringify(kycSubmission ?? {}),
       kycSubmission ? new Date() : null,

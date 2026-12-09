@@ -39,7 +39,7 @@ host. Override with `EXPO_PUBLIC_OC_API_URL`. The website uses `NEXT_PUBLIC_OC_A
 
 ### Try the full flow
 
-1. Sign up two accounts (every demo account starts with a **$500 mock wallet**).
+1. Sign up two accounts (every new account starts with **$5 on us** in wallet credit).
 2. As the booking party: create a collab with the other account's email.
 3. As the collaborator: accept it.
 4. As the booking party: lock the deposit — funds move to escrow.
@@ -53,6 +53,20 @@ npm run test:api     # API lifecycle tests (escrow, check-in, refunds, access co
 npm run build:web    # production website build
 npx tsc --noEmit     # typecheck (run inside apps/mobile)
 ```
+
+### Android signed release APK (local)
+
+1. Copy `apps/mobile/android/keystore.properties.example` to
+   `apps/mobile/android/keystore.properties` and fill your signing values.
+2. Place the keystore file at the `storeFile` path from `keystore.properties`.
+3. Build from `apps/mobile/android`:
+
+```bash
+./gradlew assembleRelease -x lintVitalAnalyzeRelease -x lintAnalyzeRelease -x lintRelease
+```
+
+The APK output path is:
+`apps/mobile/android/app/build/outputs/apk/release/app-release.apk`.
 
 ## Real payments (Stripe Connect)
 

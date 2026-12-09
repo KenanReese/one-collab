@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS users (
   handle text NOT NULL,
   email text NOT NULL UNIQUE,
   password_hash text NOT NULL,
-  balance_cents integer NOT NULL DEFAULT 50000 CHECK (balance_cents >= 0),
+  balance_cents integer NOT NULL DEFAULT 500 CHECK (balance_cents >= 0),
   stripe_account_id text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
