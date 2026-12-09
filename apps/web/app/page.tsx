@@ -114,6 +114,40 @@ const features = [
   },
 ];
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://one-collab.app";
+
+const structuredData = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "One Collab",
+    alternateName: "One Collab OC",
+    url: siteUrl,
+    description:
+      "One Collab is a collaboration app where brands, influencers, and creators lock deposits in escrow and release payment after verified check-in.",
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "One Collab",
+    url: siteUrl,
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "One Collab",
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Web, iOS, Android",
+    description:
+      "A collab and collaboration platform with escrow-protected payments, messaging, and verified check-in for service bookings.",
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+    },
+  },
+];
+
 function PhoneFrame({ children, label }: { children: React.ReactNode; label: string }) {
   return (
     <div className="flex flex-col items-center gap-3">
@@ -148,6 +182,10 @@ export default function Home() {
     <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100">
       <Nav />
       <main className="flex-1">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+        />
         {/* Hero */}
         <section className="relative overflow-hidden">
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(52,211,153,0.18),transparent_60%)]" />
@@ -178,6 +216,13 @@ export default function Home() {
               </Link>
             </div>
           </div>
+        </section>
+
+        <section className="mx-auto max-w-6xl px-6 pb-4">
+          <p className="mx-auto max-w-4xl text-center text-sm text-zinc-500">
+            One Collab helps with collaboration and collabs by combining creator discovery with escrow
+            payments so brands, influencers, and clients can book safely.
+          </p>
         </section>
 
         {/* App mockups */}
@@ -476,6 +521,38 @@ export default function Home() {
           </div>
         </section>
 
+        <section className="mx-auto max-w-6xl px-6 pb-8">
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-8">
+            <h2 className="text-2xl font-bold text-white sm:text-3xl">
+              Looking for collaboration tools, collabs, or escrow booking?
+            </h2>
+            <p className="mt-3 max-w-3xl text-zinc-400">
+              Explore focused pages to learn how One Collab helps brands, influencers, and creators
+              collaborate safely with protected payments.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link
+                href="/collaboration"
+                className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+              >
+                Collaboration platform
+              </Link>
+              <Link
+                href="/collabs"
+                className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+              >
+                Collabs for brands & influencers
+              </Link>
+              <Link
+                href="/escrow"
+                className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+              >
+                Escrow payments for services
+              </Link>
+            </div>
+          </div>
+        </section>
+
         {/* CTA */}
         <section className="mx-auto max-w-6xl px-6 pb-24">
           <div className="rounded-3xl border border-emerald-400/30 bg-gradient-to-br from-emerald-400/15 to-transparent p-12 text-center">
@@ -496,3 +573,4 @@ export default function Home() {
     </div>
   );
 }
+

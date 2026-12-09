@@ -13,16 +13,44 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://one-collab.app"),
   title: "One Collab (OC) — The social app where booking is safe.",
   description:
     "Post your work, build a following, chat with clients, and lock payments in escrow until both of you scan in at the meetup. Discover and get paid — safely.",
+  keywords: [
+    "one collab",
+    "onecollab",
+    "collaboration app",
+    "collabs",
+    "escrow",
+    "escrow for creators",
+    "brand influencer collaboration",
+    "safe booking app",
+  ],
+  alternates: {
+    canonical: "/",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  verification: {
+    google: process.env.GOOGLE_SITE_VERIFICATION,
+  },
   openGraph: {
     title: "One Collab (OC) — The social app where booking is safe.",
     description:
       "Portfolios, DMs, and a calendar — with escrow-protected bookings, QR check-in, and dispute protection built in. For photographers, studios, promoters, barbers, trainers, DJs and more.",
     siteName: "One Collab",
     type: "website",
+    url: "/",
     images: [{ url: "/og.jpg", width: 1200, height: 630, alt: "One Collab — Book collabs. Lock deposits. Get paid safely." }],
   },
   twitter: {

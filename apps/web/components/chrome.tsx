@@ -40,7 +40,20 @@ export function Nav({ cta = true }: { cta?: boolean }) {
 export function Footer() {
   return (
     <footer className="border-t border-white/10 py-10 text-center text-sm text-zinc-500">
-      <p>© One Collab. Book with confidence.</p>
+      <div className="mx-auto flex max-w-6xl flex-col items-center gap-3 px-6">
+        <p>© One Collab. Book with confidence.</p>
+        <nav className="flex flex-wrap items-center justify-center gap-4 text-zinc-400">
+          <Link href="/collaboration" className="hover:text-white">
+            Collaboration
+          </Link>
+          <Link href="/collabs" className="hover:text-white">
+            Collabs
+          </Link>
+          <Link href="/escrow" className="hover:text-white">
+            Escrow
+          </Link>
+        </nav>
+      </div>
     </footer>
   );
 }
