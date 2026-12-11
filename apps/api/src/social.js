@@ -2,10 +2,51 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Storage } from "@google-cloud/storage";
 import { query } from "./db.js";
 import { httpError, publicUser, getUser } from "./store.js";
 
 export const UPLOADS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "uploads");
+const GCS_BUCKET = process.env.GCS_BUCKET?.trim();
+const GCS_PROJECT_ID = process.env.GCS_PROJECT_ID?.trim();
+const GCS_CLIENT_EMAIL = process.env.GCS_CLIENT_EMAIL?.trim();
+const GCS_PRIVATE_KEY = process.env.GCS_PRIVATE_KEY?.replace(/\\n/g, "\n");
+const GCS_PUBLIC_BASE_URL = process.env.GCS_PUBLIC_BASE_URL?.trim();
+const GCS_UPLOAD_PREFIX = (process.env.GCS_UPLOAD_PREFIX?.trim() || "UserProfileImages").replace(/^\/+|\/+$/g, "");
+const gcsEnabled = Boolean(GCS_BUCKET && GCS_PROJECT_ID && GCS_CLIENT_EMAIL && GCS_PRIVATE_KEY);
+let gcsBucket = null;
+
+function getGcsBucket() {
+  if (!gcsEnabled) return null;
+  if (gcsBucket) return gcsBucket;
+  const storage = new Storage({
+    projectId: GCS_PROJECT_ID,
+    credentials: {
+      client_email: GCS_CLIENT_EMAIL,
+      private_key: GCS_PRIVATE_KEY,
+    },
+  });
+  gcsBucket = storage.bucket(GCS_BUCKET);
+  return gcsBucket;
+}
+
+async function uploadToGcs(buffer, ext, mime) {
+  const bucket = getGcsBucket();
+  if (!bucket) return null;
+  const objectName = `${GCS_UPLOAD_PREFIX}/${randomUUID()}.${ext}`;
+  const file = bucket.file(objectName);
+  await file.save(buffer, {
+    metadata: {
+      contentType: mime,
+      cacheControl: "public, max-age=31536000, immutable",
+    },
+    resumable: false,
+    public: true,
+    validation: "crc32c",
+  });
+  const base = (GCS_PUBLIC_BASE_URL || `https://storage.googleapis.com/${GCS_BUCKET}`).replace(/\/+$/g, "");
+  return `${base}/${objectName}`;
+}
 
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 const HANDLE_RE = /^[a-z0-9._]{3,24}$/;
@@ -29,12 +70,12 @@ function userRow(row) {
  * Accepts a base64 data URL or raw base64 JPEG/PNG, writes it to local disk and
  * returns a served URL. Swap for S3/R2 in production.
  */
-export function saveImage(imageBase64) {
+export async function saveImage(imageBase64) {
   return saveMedia(imageBase64, { allowVideo: false });
 }
 
 /** Like saveImage but also accepts short videos (stories). */
-export function saveMedia(mediaBase64, { allowVideo = true } = {}) {
+export async function saveMedia(mediaBase64, { allowVideo = true } = {}) {
   if (!mediaBase64 || typeof mediaBase64 !== "string") {
     throw httpError(400, "media data is required.");
   }
@@ -69,10 +110,14 @@ export function saveMedia(mediaBase64, { allowVideo = true } = {}) {
   if (buffer.length > maxBytes) {
     throw httpError(413, `File too large (max ${isVideo ? 40 : 8} MB).`);
   }
+  const mediaType = isVideo ? "video" : ext === "gif" ? "gif" : "image";
+  const gcsUrl = await uploadToGcs(buffer, ext, mime);
+  if (gcsUrl) return { url: gcsUrl, mediaType };
+
   mkdirSync(UPLOADS_DIR, { recursive: true });
   const name = `${randomUUID()}.${ext}`;
   writeFileSync(path.join(UPLOADS_DIR, name), buffer);
-  return { url: `/uploads/${name}`, mediaType: isVideo ? "video" : ext === "gif" ? "gif" : "image" };
+  return { url: `/uploads/${name}`, mediaType };
 }
 
 // ---------- profile ----------
@@ -437,7 +482,7 @@ export async function createStory(
   userId,
   { mediaBase64, caption, stickers, music, track, musicStyle, textOverlay, textLayers }
 ) {
-  const saved = saveMedia(mediaBase64);
+  const saved = await saveMedia(mediaBase64);
   const layers = cleanTextLayers(
     Array.isArray(textLayers) && textLayers.length > 0 ? textLayers : textOverlay ? [textOverlay] : []
   );
@@ -582,7 +627,7 @@ export async function sendMessage(
     throw httpError(400, "Pick someone else to message.");
   }
   const text = typeof body === "string" ? body.trim() : "";
-  const uploaded = mediaBase64 ? saveMedia(mediaBase64) : null;
+  const uploaded = mediaBase64 ? await saveMedia(mediaBase64) : null;
   const linked =
     !uploaded && typeof mediaUrl === "string" && mediaUrl.trim()
       ? (() => {

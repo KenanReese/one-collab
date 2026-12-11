@@ -181,7 +181,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     wrap(async (req, res) => {
       const { bio, name, handle, avatarBase64, accountType } = req.body ?? {};
       let avatarUrl = null;
-      if (avatarBase64) avatarUrl = social.saveImage(avatarBase64).url;
+      if (avatarBase64) avatarUrl = (await social.saveImage(avatarBase64)).url;
       const user = await social.updateProfile(req.user.id, {
         bio: typeof bio === "string" ? bio.slice(0, 300) : null,
         name: typeof name === "string" && name.trim() ? name.trim() : null,
@@ -231,7 +231,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/uploads",
     auth,
     wrap(async (req, res) => {
-      res.status(201).json(social.saveImage(req.body?.imageBase64));
+      res.status(201).json(await social.saveImage(req.body?.imageBase64));
     })
   );
 
@@ -239,7 +239,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     "/api/uploads/media",
     auth,
     wrap(async (req, res) => {
-      res.status(201).json(social.saveMedia(req.body?.mediaBase64));
+      res.status(201).json(await social.saveMedia(req.body?.mediaBase64));
     })
   );
 
@@ -257,7 +257,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       const { imageBase64, imageUrl, caption, stickers, textLayers } = req.body ?? {};
-      const url = imageBase64 ? social.saveMedia(imageBase64).url : imageUrl;
+      const url = imageBase64 ? (await social.saveMedia(imageBase64)).url : imageUrl;
       res
         .status(201)
         .json({ post: await social.createPost(req.user.id, { imageUrl: url, caption, stickers, textLayers }) });
@@ -518,7 +518,7 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
       }
       const { title, description, imageBase64, imageUrl, startsAt, location, priceCents, gatePriceCents, capacity } =
         req.body ?? {};
-      const url = imageBase64 ? social.saveImage(imageBase64).url : imageUrl ?? null;
+      const url = imageBase64 ? (await social.saveImage(imageBase64)).url : imageUrl ?? null;
       const event = await events.createEvent(req.user, {
         title,
         description,

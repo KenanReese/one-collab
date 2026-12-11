@@ -262,9 +262,6 @@ export function FeedScreen({
 
   return (
     <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>One Collab</Text>
-      </View>
       <View style={styles.scopeRow}>
         {([
           { key: "all", label: "For you" },
@@ -422,8 +419,6 @@ function CommentsSheet({
 
 const styles = StyleSheet.create({
   container: { backgroundColor: colors.bg, flex: 1, paddingHorizontal: 16, paddingTop: 60 },
-  headerRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginBottom: 10 },
-  title: { color: colors.text, fontSize: 24, fontWeight: "900" },
   hostLink: { color: colors.accent, fontSize: 14, fontWeight: "800" },
   sectionTitle: { color: colors.text, fontSize: 16, fontWeight: "800", marginBottom: 10 },
   eventTag: {

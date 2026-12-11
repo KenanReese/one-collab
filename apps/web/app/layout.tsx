@@ -61,9 +61,9 @@ export const metadata: Metadata = {
     images: ["/og.jpg"],
   },
   icons: {
-    icon: "/oc-favicon.svg",
-    shortcut: "/oc-favicon.svg",
-    apple: "/oc-favicon.svg",
+    icon: "/one-collab-logo.png",
+    shortcut: "/one-collab-logo.png",
+    apple: "/one-collab-logo.png",
   },
 };
 

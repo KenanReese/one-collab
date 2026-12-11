@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 export function Nav({ cta = true }: { cta?: boolean }) {
@@ -5,9 +6,7 @@ export function Nav({ cta = true }: { cta?: boolean }) {
     <header className="sticky top-0 z-20 border-b border-white/10 bg-zinc-950/80 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
         <Link href="/" className="flex items-center gap-2">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-400 font-black text-zinc-950">
-            OC
-          </span>
+          <Image src="/one-collab-logo.png" alt="One Collab logo" width={32} height={32} className="rounded-lg" />
           <span className="text-lg font-bold tracking-tight text-white">One Collab</span>
         </Link>
         <nav className="flex items-center gap-6 text-sm text-zinc-300">

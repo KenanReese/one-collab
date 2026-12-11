@@ -209,7 +209,7 @@ export default function Home() {
                 Create your free account
               </Link>
               <a
-                href="/downloads/one-collab-android-arm64-v4.apk"
+                href="/downloads/one-collab-android-arm64-v5.apk"
                 download
                 className="rounded-xl border border-emerald-300/50 px-8 py-4 text-lg font-semibold text-emerald-200 transition hover:bg-emerald-300/10"
               >
@@ -575,7 +575,7 @@ export default function Home() {
                 Join One Collab
               </Link>
               <a
-                href="/downloads/one-collab-android-arm64-v4.apk"
+                href="/downloads/one-collab-android-arm64-v5.apk"
                 download
                 className="inline-block rounded-xl border border-white/20 px-8 py-4 text-lg font-semibold text-white transition hover:bg-white/10"
               >

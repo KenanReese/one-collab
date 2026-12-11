@@ -265,7 +265,6 @@ function Root() {
         <>
           <View style={[styles.headerBrand, { top: Math.max(insets.top, 24) + 16 }]}>
             <OCLogo size={36} />
-            <Text style={styles.headerBrandText}>One Collab</Text>
           </View>
           <View style={[styles.headerActions, { top: Math.max(insets.top, 24) + 16 }]}>
             <Pressable style={styles.searchBtn} onPress={() => push({ name: "search" })}>
@@ -360,8 +359,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: 16,
   },
-  headerBrand: { alignItems: "center", flexDirection: "row", gap: 8, left: 16, position: "absolute" },
-  headerBrandText: { color: colors.text, fontSize: 18, fontWeight: "800" },
+  headerBrand: { alignItems: "center", flexDirection: "row", left: 16, position: "absolute" },
   searchBtn: {
     alignItems: "center",
     backgroundColor: "rgba(24,24,27,0.9)",
