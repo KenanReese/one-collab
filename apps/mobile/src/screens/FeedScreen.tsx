@@ -63,6 +63,7 @@ export function FeedScreen({
   const [commentsFor, setCommentsFor] = useState<Post | null>(null);
   const [ticketFor, setTicketFor] = useState<OCEvent | null>(null);
   const [buyingId, setBuyingId] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const refresh = useCallback(async () => {
@@ -261,7 +262,7 @@ export function FeedScreen({
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: Math.max(insets.top, 24) + 72 }]}>
       <View style={styles.scopeRow}>
         {([
           { key: "all", label: "For you" },

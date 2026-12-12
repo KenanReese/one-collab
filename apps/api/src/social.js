@@ -41,7 +41,6 @@ async function uploadToGcs(buffer, ext, mime) {
       cacheControl: "public, max-age=31536000, immutable",
     },
     resumable: false,
-    public: true,
     validation: "crc32c",
   });
   const base = (GCS_PUBLIC_BASE_URL || `https://storage.googleapis.com/${GCS_BUCKET}`).replace(/\/+$/g, "");

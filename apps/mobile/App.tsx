@@ -263,6 +263,7 @@ function Root() {
       {/* Header: search + avatar → my profile */}
       {!top && (
         <>
+          <View style={[styles.headerBar, { height: Math.max(insets.top, 24) + 60 }]} />
           <View style={[styles.headerBrand, { top: Math.max(insets.top, 24) + 16 }]}>
             <OCLogo size={36} />
           </View>
@@ -352,6 +353,15 @@ function TabButton({
 
 const styles = StyleSheet.create({
   center: { alignItems: "center", backgroundColor: colors.bg, flex: 1, justifyContent: "center" },
+  headerBar: {
+    backgroundColor: "rgba(9,9,11,0.96)",
+    borderBottomColor: colors.border,
+    borderBottomWidth: 1,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
   headerActions: {
     alignItems: "center",
     flexDirection: "row",
