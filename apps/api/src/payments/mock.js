@@ -25,6 +25,14 @@ export const mockProvider = {
     throw store.httpError(400, "Payout onboarding isn't needed in demo mode.");
   },
 
+  async paymentMethodSetupSession() {
+    throw store.httpError(400, "Card setup is available when Stripe payments are enabled.");
+  },
+
+  async paymentMethods() {
+    return { methods: [] };
+  },
+
   async beginFunding({ collab, payer }) {
     const updated = await store.adjustBalance(payer.id, -collab.amountCents);
     if (!updated) {

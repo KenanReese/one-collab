@@ -49,6 +49,7 @@ async function uploadToGcs(buffer, ext, mime) {
 
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 const HANDLE_RE = /^[a-z0-9._]{3,24}$/;
+const CHAT_CALL_TYPE = new Set(["voice", "video"]);
 
 function userRow(row) {
   return publicUser({
@@ -681,6 +682,95 @@ function messageRow(row, viewerId) {
       : null,
     createdAt: row.created_at.toISOString(),
   };
+}
+
+function callJoinUrl(room, type) {
+  const providerBase = (process.env.CALL_JOIN_BASE_URL || "https://meet.jit.si").trim().replace(/\/+$/g, "");
+  const safeRoom = encodeURIComponent(room.toLowerCase());
+  const config =
+    type === "voice"
+      ? "#config.prejoinPageEnabled=false&config.startWithAudioMuted=false&config.startWithVideoMuted=true"
+      : "#config.prejoinPageEnabled=false";
+  return `${providerBase}/${safeRoom}${config}`;
+}
+
+function callRow(row) {
+  return {
+    id: row.id,
+    callerId: row.caller_id,
+    calleeId: row.callee_id,
+    room: row.room,
+    type: row.type,
+    status: row.status,
+    provider: row.provider,
+    joinUrl: row.join_url,
+    createdAt: row.created_at.toISOString(),
+    joinedAt: row.joined_at ? row.joined_at.toISOString() : null,
+    endedAt: row.ended_at ? row.ended_at.toISOString() : null,
+  };
+}
+
+export async function startCall(callerId, calleeId, type) {
+  if (!UUID_RE.test(calleeId ?? "") || calleeId === callerId) {
+    throw httpError(400, "Pick someone else to call.");
+  }
+  if (!CHAT_CALL_TYPE.has(type)) {
+    throw httpError(400, "Call type must be voice or video.");
+  }
+  if (!(await getUser(calleeId))) throw httpError(404, "User not found.");
+  const room = `oc-${callerId.slice(0, 6)}-${calleeId.slice(0, 6)}-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+  const joinUrl = callJoinUrl(room, type);
+  const provider = process.env.CALL_PROVIDER?.trim() || "jitsi";
+  const { rows } = await query(
+    `INSERT INTO calls (id, caller_id, callee_id, room, type, status, provider, join_url)
+     VALUES ($1, $2, $3, $4, $5, 'ringing', $6, $7)
+     RETURNING *`,
+    [randomUUID(), callerId, calleeId, room, type, provider, joinUrl]
+  );
+  return callRow(rows[0]);
+}
+
+export async function joinCall(callId, userId) {
+  if (!UUID_RE.test(callId ?? "")) throw httpError(400, "Invalid call id.");
+  const { rows } = await query(`SELECT * FROM calls WHERE id = $1`, [callId]);
+  const row = rows[0];
+  if (!row) throw httpError(404, "Call not found.");
+  if (row.caller_id !== userId && row.callee_id !== userId) {
+    throw httpError(403, "You are not part of this call.");
+  }
+  if (row.status === "ended" || row.status === "missed") {
+    throw httpError(409, "This call has already ended.");
+  }
+  const { rows: updated } = await query(
+    `UPDATE calls
+     SET status = CASE WHEN status = 'ringing' THEN 'joined' ELSE status END,
+         joined_at = COALESCE(joined_at, now())
+     WHERE id = $1
+     RETURNING *`,
+    [callId]
+  );
+  return callRow(updated[0]);
+}
+
+export async function endCall(callId, userId, status = "ended") {
+  if (!UUID_RE.test(callId ?? "")) throw httpError(400, "Invalid call id.");
+  if (status !== "ended" && status !== "missed") throw httpError(400, "Invalid call status.");
+  const { rows } = await query(`SELECT * FROM calls WHERE id = $1`, [callId]);
+  const row = rows[0];
+  if (!row) throw httpError(404, "Call not found.");
+  if (row.caller_id !== userId && row.callee_id !== userId) {
+    throw httpError(403, "You are not part of this call.");
+  }
+  const { rows: updated } = await query(
+    `UPDATE calls
+     SET status = $2, ended_at = COALESCE(ended_at, now())
+     WHERE id = $1
+     RETURNING *`,
+    [callId, status]
+  );
+  return callRow(updated[0]);
 }
 
 export async function thread(userId, otherId, { limit = 100 } = {}) {

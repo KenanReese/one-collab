@@ -252,6 +252,64 @@ test("brand deal lifecycle: brand approves draft before publish, then dual verif
   assert.equal(influencerAfter.body.user.balanceCents, 50000 + 50000 - 1500);
 });
 
+test("request flow: collaborator proposes terms, requester accepts terms, then escrow is funded", async () => {
+  await reset();
+
+  const requester = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "R", email: "requester@example.com", password: "password-123" },
+  });
+  const collaborator = await api("/api/auth/register", {
+    method: "POST",
+    body: { name: "C", email: "collaborator@example.com", password: "password-123" },
+  });
+
+  const created = await api("/api/collabs", {
+    method: "POST",
+    token: requester.body.token,
+    body: {
+      payeeEmail: "collaborator@example.com",
+      title: "Request sample",
+      amountCents: 15000,
+      depositCents: 15000,
+      scheduledAt: "2026-12-15T21:00:00.000Z",
+      location: "Remote",
+    },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.collab.id;
+
+  const terms = await api(`/api/collabs/${id}/terms`, {
+    method: "POST",
+    token: collaborator.body.token,
+    body: {
+      title: "Final terms sample",
+      amountCents: 20000,
+      depositCents: 20000,
+      scheduledAt: "2026-12-16T21:00:00.000Z",
+      location: "Studio A",
+    },
+  });
+  assert.equal(terms.status, 200);
+  assert.equal(terms.body.collab.status, "terms_proposed");
+  assert.equal(terms.body.collab.amountCents, 20000);
+
+  const acceptedTerms = await api(`/api/collabs/${id}/terms/accept`, {
+    method: "POST",
+    token: requester.body.token,
+  });
+  assert.equal(acceptedTerms.status, 200);
+  assert.equal(acceptedTerms.body.collab.status, "accepted");
+
+  const funded = await api(`/api/collabs/${id}/fund`, {
+    method: "POST",
+    token: requester.body.token,
+  });
+  assert.equal(funded.status, 200);
+  assert.equal(funded.body.collab.status, "funded");
+  assert.equal(funded.body.collab.payment.heldCents, 20000);
+});
+
 test("cancelling a funded collab refunds the payer", async () => {
   await reset();
 
@@ -451,6 +509,31 @@ test("social: profiles, posts, follows, and messaging", async () => {
   await api(`/api/messages/${ava.body.user.id}`, { token: pat.body.token });
   const convosAfterRead = await api("/api/messages", { token: pat.body.token });
   assert.equal(convosAfterRead.body.conversations[0].unreadCount, 0);
+
+  const startedCall = await api("/api/calls/start", {
+    method: "POST",
+    token: pat.body.token,
+    body: { peerId: ava.body.user.id, type: "voice" },
+  });
+  assert.equal(startedCall.status, 201);
+  assert.equal(startedCall.body.call.status, "ringing");
+  assert.equal(startedCall.body.call.type, "voice");
+  assert.ok(startedCall.body.call.joinUrl.startsWith("https://"));
+
+  const joinedCall = await api(`/api/calls/${startedCall.body.call.id}/join`, {
+    method: "POST",
+    token: ava.body.token,
+  });
+  assert.equal(joinedCall.status, 200);
+  assert.equal(joinedCall.body.call.status, "joined");
+
+  const endedCall = await api(`/api/calls/${startedCall.body.call.id}/end`, {
+    method: "POST",
+    token: pat.body.token,
+    body: { status: "ended" },
+  });
+  assert.equal(endedCall.status, 200);
+  assert.equal(endedCall.body.call.status, "ended");
 
   // Reactions: heart it, switch to like, toggle off.
   const postId = post.body.post.id;

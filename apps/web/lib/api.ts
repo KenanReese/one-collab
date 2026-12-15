@@ -86,19 +86,33 @@ export type Message = {
 
 export type ChatCallType = "voice" | "video";
 export type ChatCallInvite = {
-  v: 1;
+  v: 2;
+  callId: string;
   type: ChatCallType;
   room: string;
-  url: string;
   startedAt: string;
 };
 export type ChatCallEventKind = "joined" | "missed";
 export type ChatCallEvent = {
-  v: 1;
+  v: 2;
   kind: ChatCallEventKind;
   type: ChatCallType;
-  room: string;
+  callId?: string;
+  room?: string;
   at: string;
+};
+export type ChatCallSession = {
+  id: string;
+  callerId: string;
+  calleeId: string;
+  room: string;
+  type: ChatCallType;
+  status: "ringing" | "joined" | "ended" | "missed";
+  provider: string;
+  joinUrl: string;
+  createdAt: string;
+  joinedAt: string | null;
+  endedAt: string | null;
 };
 
 const CALL_INVITE_PREFIX = "OC_CALL_INVITE:";
@@ -220,7 +234,7 @@ export type Collab = {
   location: string;
   workflow: "in_person" | "brand_deal";
   campaign: CampaignState | null;
-  status: "proposed" | "accepted" | "funded" | "completed" | "cancelled" | "disputed";
+  status: "proposed" | "terms_proposed" | "accepted" | "funded" | "completed" | "cancelled" | "disputed";
   role: "payer" | "payee";
   payer: { id: string; name: string; handle: string; email: string };
   payee: { id: string; name: string; handle: string; email: string };
@@ -477,6 +491,12 @@ export const api = {
     payload: { body?: string; mediaBase64?: string; mediaUrl?: string; mediaType?: "image" | "video" | "gif" }
   ) =>
     request<{ message: Message }>(`/api/messages/${userId}`, { method: "POST", token, body: payload }),
+  startCall: (token: string, peerId: string, type: ChatCallType) =>
+    request<{ call: ChatCallSession }>("/api/calls/start", { method: "POST", token, body: { peerId, type } }),
+  joinCall: (token: string, callId: string) =>
+    request<{ call: ChatCallSession }>(`/api/calls/${callId}/join`, { method: "POST", token }),
+  endCall: (token: string, callId: string, status: "ended" | "missed" = "ended") =>
+    request<{ call: ChatCallSession }>(`/api/calls/${callId}/end`, { method: "POST", token, body: { status } }),
 
   // events & tickets
   events: (token: string) => request<{ events: OCEvent[] }>("/api/events", { token }),
@@ -520,6 +540,22 @@ export const api = {
   ) => request<{ collab: Collab }>("/api/collabs", { method: "POST", token, body }),
   action: (token: string, id: string, action: "accept" | "cancel") =>
     request<{ collab: Collab }>(`/api/collabs/${id}/${action}`, { method: "POST", token }),
+  proposeCollabTerms: (
+    token: string,
+    id: string,
+    body: {
+      title: string;
+      description?: string;
+      amountCents: number;
+      depositCents?: number;
+      scheduledAt: string;
+      location?: string;
+      campaignBrief?: string;
+      contentPlatform?: string;
+    }
+  ) => request<{ collab: Collab }>(`/api/collabs/${id}/terms`, { method: "POST", token, body }),
+  acceptCollabTerms: (token: string, id: string) =>
+    request<{ collab: Collab }>(`/api/collabs/${id}/terms/accept`, { method: "POST", token }),
   fund: (token: string, id: string) => request<FundResult>(`/api/collabs/${id}/fund`, { method: "POST", token }),
   fundConfirm: (token: string, id: string) =>
     request<{ funded: boolean; collab: Collab }>(`/api/collabs/${id}/fund/confirm`, { method: "POST", token }),
@@ -578,13 +614,13 @@ export function makeCallUrl(room: string, type: ChatCallType) {
   return `https://meet.jit.si/${safeRoom}${config}`;
 }
 
-export function buildCallInviteBody(type: ChatCallType, room: string, url: string) {
+export function buildCallInviteBody(type: ChatCallType, callId: string, room: string, startedAt = new Date().toISOString()) {
   const payload: ChatCallInvite = {
-    v: 1,
+    v: 2,
+    callId,
     type,
     room,
-    url,
-    startedAt: new Date().toISOString(),
+    startedAt,
   };
   return `${CALL_INVITE_PREFIX}${JSON.stringify(payload)}`;
 }
@@ -592,19 +628,33 @@ export function buildCallInviteBody(type: ChatCallType, room: string, url: strin
 export function parseCallInvite(body: string | null | undefined): ChatCallInvite | null {
   if (!body || !body.startsWith(CALL_INVITE_PREFIX)) return null;
   try {
-    const parsed = JSON.parse(body.slice(CALL_INVITE_PREFIX.length)) as Partial<ChatCallInvite>;
+    const parsed = JSON.parse(body.slice(CALL_INVITE_PREFIX.length)) as Record<string, unknown>;
+    if (
+      parsed?.v === 2 &&
+      (parsed.type === "voice" || parsed.type === "video") &&
+      typeof parsed.callId === "string" &&
+      typeof parsed.room === "string" &&
+      typeof parsed.startedAt === "string"
+    ) {
+      return {
+        v: 2,
+        callId: parsed.callId,
+        type: parsed.type,
+        room: parsed.room,
+        startedAt: parsed.startedAt,
+      };
+    }
     if (
       parsed?.v === 1 &&
       (parsed.type === "voice" || parsed.type === "video") &&
       typeof parsed.room === "string" &&
-      typeof parsed.url === "string" &&
       typeof parsed.startedAt === "string"
     ) {
       return {
-        v: 1,
+        v: 2,
+        callId: parsed.room,
         type: parsed.type,
         room: parsed.room,
-        url: parsed.url,
         startedAt: parsed.startedAt,
       };
     }
@@ -614,11 +664,17 @@ export function parseCallInvite(body: string | null | undefined): ChatCallInvite
   return null;
 }
 
-export function buildCallEventBody(kind: ChatCallEventKind, type: ChatCallType, room: string) {
+export function buildCallEventBody(
+  kind: ChatCallEventKind,
+  type: ChatCallType,
+  callId: string,
+  room?: string
+) {
   const payload: ChatCallEvent = {
-    v: 1,
+    v: 2,
     kind,
     type,
+    callId,
     room,
     at: new Date().toISOString(),
   };
@@ -628,7 +684,23 @@ export function buildCallEventBody(kind: ChatCallEventKind, type: ChatCallType, 
 export function parseCallEvent(body: string | null | undefined): ChatCallEvent | null {
   if (!body || !body.startsWith(CALL_EVENT_PREFIX)) return null;
   try {
-    const parsed = JSON.parse(body.slice(CALL_EVENT_PREFIX.length)) as Partial<ChatCallEvent>;
+    const parsed = JSON.parse(body.slice(CALL_EVENT_PREFIX.length)) as Record<string, unknown>;
+    if (
+      parsed?.v === 2 &&
+      (parsed.kind === "joined" || parsed.kind === "missed") &&
+      (parsed.type === "voice" || parsed.type === "video") &&
+      typeof parsed.callId === "string" &&
+      typeof parsed.at === "string"
+    ) {
+      return {
+        v: 2,
+        kind: parsed.kind,
+        type: parsed.type,
+        callId: parsed.callId,
+        room: typeof parsed.room === "string" ? parsed.room : undefined,
+        at: parsed.at,
+      };
+    }
     if (
       parsed?.v === 1 &&
       (parsed.kind === "joined" || parsed.kind === "missed") &&
@@ -637,9 +709,10 @@ export function parseCallEvent(body: string | null | undefined): ChatCallEvent |
       typeof parsed.at === "string"
     ) {
       return {
-        v: 1,
+        v: 2,
         kind: parsed.kind,
         type: parsed.type,
+        callId: parsed.room,
         room: parsed.room,
         at: parsed.at,
       };

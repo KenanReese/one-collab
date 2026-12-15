@@ -32,3 +32,45 @@ export async function registerForPush(authToken: string) {
     // Push is a nice-to-have; never block the app on it.
   }
 }
+
+export type IncomingCallPush = {
+  callId: string;
+  callType: "voice" | "video";
+  chatUserId: string;
+};
+
+function parseIncomingCallData(data: Record<string, unknown> | null | undefined): IncomingCallPush | null {
+  if (!data) return null;
+  const callId = typeof data.callId === "string" ? data.callId : null;
+  const callType = data.callType === "voice" || data.callType === "video" ? data.callType : null;
+  const chatUserId = typeof data.chatUserId === "string" ? data.chatUserId : null;
+  if (!callId || !callType || !chatUserId) return null;
+  return { callId, callType, chatUserId };
+}
+
+function callFromNotification(notification: Notifications.Notification | null | undefined) {
+  return parseIncomingCallData((notification?.request.content.data ?? null) as Record<string, unknown> | null);
+}
+
+function callFromResponse(response: Notifications.NotificationResponse | null | undefined) {
+  return parseIncomingCallData((response?.notification.request.content.data ?? null) as Record<string, unknown> | null);
+}
+
+export function subscribeToIncomingCalls(onIncomingCall: (call: IncomingCallPush) => void) {
+  const received = Notifications.addNotificationReceivedListener((notification) => {
+    const incoming = callFromNotification(notification);
+    if (incoming) onIncomingCall(incoming);
+  });
+  const responded = Notifications.addNotificationResponseReceivedListener((response) => {
+    const incoming = callFromResponse(response);
+    if (incoming) onIncomingCall(incoming);
+  });
+  Notifications.getLastNotificationResponseAsync().then((response) => {
+    const incoming = callFromResponse(response);
+    if (incoming) onIncomingCall(incoming);
+  });
+  return () => {
+    received.remove();
+    responded.remove();
+  };
+}

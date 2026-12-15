@@ -13,9 +13,21 @@ import {
   View,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import * as WebBrowser from "expo-web-browser";
 import { Ionicons } from "@expo/vector-icons";
+import { useStripe } from "@stripe/stripe-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { absUrl, api, money, session, type Profile, type PublicUser, type User } from "../api";
+import {
+  absUrl,
+  api,
+  money,
+  session,
+  type Profile,
+  type PublicUser,
+  type User,
+  type PayoutStatus,
+  type PaymentMethodSummary,
+} from "../api";
 import { Avatar, Button, Card, ErrorBanner, Input } from "../components";
 import { colors } from "../theme";
 
@@ -99,13 +111,18 @@ export function ProfileScreen({
   const [editing, setEditing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [bio, setBio] = useState(me.bio ?? "");
+  const [displayName, setDisplayName] = useState(me.name ?? "");
   const [publicUsername, setPublicUsername] = useState((me.handle ?? "").replace(/^@+/, ""));
   const [accountType, setAccountType] = useState<"influencer" | "brand" | "both">((me.accountType as "influencer" | "brand" | "both") ?? "influencer");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [paymentBusy, setPaymentBusy] = useState(false);
   const [newPost, setNewPost] = useState<{ imageBase64: string; caption: string } | null>(null);
+  const [payoutStatus, setPayoutStatus] = useState<PayoutStatus | null>(null);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodSummary[]>([]);
   const insets = useSafeAreaInsets();
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const refresh = useCallback(async () => {
     try {
@@ -113,6 +130,7 @@ export function ProfileScreen({
       setProfile(p);
       setWallet(meRes.user.balanceCents);
       setBio(p.user.bio);
+      setDisplayName(p.user.name ?? "");
       setPublicUsername((p.user.handle ?? "").replace(/^@+/, ""));
       setAccountType((p.user.accountType as "influencer" | "brand" | "both") ?? "influencer");
       setError(null);
@@ -189,6 +207,7 @@ export function ProfileScreen({
     setBusy(true);
     try {
       await api.updateMe(token, {
+        name: displayName.trim() || me.name,
         handle: publicUsername.trim().replace(/^@+/, ""),
         bio: bio.trim().slice(0, 300),
         accountType,
@@ -217,13 +236,85 @@ export function ProfileScreen({
     }
   }
 
+  async function setUpPayouts() {
+    setBusy(true);
+    try {
+      const { url } = await api.connectPayouts(token);
+      await WebBrowser.openBrowserAsync(url);
+      await refreshPaymentSettings();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open payout setup.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshPaymentSettings() {
+    try {
+      const [status, methods] = await Promise.all([
+        api.payoutStatus(token),
+        api.paymentMethods(token),
+      ]);
+      setPayoutStatus(status);
+      setPaymentMethods(methods.methods);
+    } catch {
+      setPayoutStatus(null);
+      setPaymentMethods([]);
+    }
+  }
+
+  async function addPurchaseCard(kind: "debit" | "credit") {
+    setPaymentBusy(true);
+    try {
+      const session = await api.paymentMethodSetupSession(token);
+      const init = await initPaymentSheet({
+        merchantDisplayName: "One Collab",
+        style: "alwaysDark",
+        customerId: session.customerId,
+        customerEphemeralKeySecret: session.customerEphemeralKeySecret,
+        setupIntentClientSecret: session.setupIntentClientSecret,
+      });
+      if (init.error) throw new Error(init.error.message);
+      const presented = await presentPaymentSheet();
+      if (presented.error) {
+        if (presented.error.code !== "Canceled") throw new Error(presented.error.message);
+        return;
+      }
+      Alert.alert(
+        kind === "debit" ? "Debit card added" : "Credit card added",
+        kind === "debit"
+          ? "Your debit card is ready for purchases and escrow funding. Withdrawals/cash-outs still use your payout account."
+          : "Your credit card is ready for purchases and escrow funding. Withdrawals/cash-outs cannot be sent to a credit card."
+      );
+      await refreshPaymentSettings();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add payment card.");
+    } finally {
+      setPaymentBusy(false);
+    }
+  }
+
   function openSettings() {
+    setDisplayName(profile?.user.name ?? me.name ?? "");
     setPublicUsername((profile?.user.handle ?? me.handle ?? "").replace(/^@+/, ""));
     setBio(profile?.user.bio ?? me.bio ?? "");
     setAccountType((profile?.user.accountType as "influencer" | "brand" | "both") ?? (me.accountType as "influencer" | "brand" | "both") ?? "influencer");
     setCurrentPassword("");
     setNewPassword("");
+    refreshPaymentSettings();
     setSettingsOpen(true);
+  }
+
+  function paymentMethodsLabel() {
+    if (paymentMethods.length === 0) return "No saved cards yet.";
+    const preview = paymentMethods
+      .slice(0, 2)
+      .map((m) => `${m.brand.toUpperCase()} •••• ${m.last4} (${m.funding})`)
+      .join(" · ");
+    const extra = paymentMethods.length > 2 ? ` +${paymentMethods.length - 2} more` : "";
+    return `${paymentMethods.length} saved card${paymentMethods.length === 1 ? "" : "s"}: ${preview}${extra}`;
   }
 
   if (!profile) {
@@ -257,7 +348,7 @@ export function ProfileScreen({
         </Pressable>
         <Stats profile={profile} />
       </View>
-      <Text style={styles.name}>@{profile.user.handle}</Text>
+      <Text style={styles.name}>{profile.user.name || profile.user.handle}</Text>
       <Text style={styles.accountType}>
         {profile.user.accountType === "brand"
           ? "Brand"
@@ -346,6 +437,14 @@ export function ProfileScreen({
           <View style={[styles.modalCard, { paddingBottom: 24 + insets.bottom }]}>
             <Text style={styles.modalTitle}>Settings</Text>
             <Input
+              label="Display name"
+              value={displayName}
+              onChangeText={setDisplayName}
+              autoCapitalize="words"
+              autoCorrect={false}
+              placeholder="Kenan Reese"
+            />
+            <Input
               label="Public username"
               value={publicUsername}
               onChangeText={(value) => setPublicUsername(value.replace(/\s+/g, "").toLowerCase().replace(/^@+/, ""))}
@@ -389,6 +488,7 @@ export function ProfileScreen({
                   title="Cancel"
                   onPress={() => {
                     setPublicUsername((profile.user.handle ?? "").replace(/^@+/, ""));
+                    setDisplayName(profile.user.name ?? "");
                     setBio(profile.user.bio ?? "");
                     setAccountType((profile.user.accountType as "influencer" | "brand" | "both") ?? "influencer");
                     setCurrentPassword("");
@@ -399,6 +499,42 @@ export function ProfileScreen({
                 />
               </View>
             </View>
+
+            <View style={styles.settingsDivider} />
+            <Text style={styles.sectionTitle}>Payment settings</Text>
+            <Text style={styles.settingsHint}>
+              Add cards for purchases and escrow funding. Withdrawals/cash-outs cannot be sent to a credit card.
+            </Text>
+            <View style={{ marginTop: 10, gap: 8 }}>
+              <Button
+                title="Add debit card for purchases"
+                onPress={() => addPurchaseCard("debit")}
+                variant="secondary"
+                busy={paymentBusy}
+              />
+              <Button
+                title="Add credit card for purchases"
+                onPress={() => addPurchaseCard("credit")}
+                variant="secondary"
+                busy={paymentBusy}
+              />
+              <Button
+                title={
+                  payoutStatus?.payoutsEnabled
+                    ? "Manage payout account (push payouts)"
+                    : "Set up payout account (push payouts)"
+                }
+                onPress={setUpPayouts}
+                variant="secondary"
+                busy={busy || paymentBusy}
+              />
+            </View>
+            <Text style={[styles.settingsHint, { marginTop: 8 }]}>
+              Payout status: {payoutStatus?.payoutsEnabled ? "Ready" : "Not set up"}
+            </Text>
+            <Text style={[styles.settingsHint, { marginTop: 4 }]}>
+              Saved methods: {paymentMethodsLabel()}
+            </Text>
 
             <View style={styles.settingsDivider} />
             <Input
@@ -507,7 +643,7 @@ export function UserProfileScreen({
           )}
           {!profile.isMe && (
             <View style={{ marginTop: 10 }}>
-              <Button title="Book a collab" onPress={() => onBook(profile.user.email)} />
+              <Button title="Request Collab" onPress={() => onBook(profile.user.email)} />
             </View>
           )}
 
@@ -568,6 +704,7 @@ const styles = StyleSheet.create({
   label: { color: colors.muted, fontSize: 13, marginBottom: 8 },
   settingsHint: { color: colors.muted, fontSize: 12, marginTop: -4 },
   typeRow: { flexDirection: "row", gap: 8, marginBottom: 8 },
+  sectionTitle: { color: colors.text, fontSize: 15, fontWeight: "800", marginBottom: 6 },
   settingsDivider: { borderTopColor: colors.border, borderTopWidth: 1, marginVertical: 14 },
   preview: { aspectRatio: 1, borderRadius: 12, marginBottom: 12, width: "100%" },
   captionInput: {

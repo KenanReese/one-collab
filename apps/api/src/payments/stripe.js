@@ -28,6 +28,18 @@ export function createStripeProvider() {
     return account.id;
   }
 
+  async function ensureCustomer(user) {
+    if (user.stripeCustomerId) return user.stripeCustomerId;
+    const customer = await stripe.customers.create({
+      email: user.email,
+      name: user.name,
+      metadata: { ocUserId: user.id },
+    });
+    await store.setStripeCustomer(user.id, customer.id);
+    user.stripeCustomerId = customer.id;
+    return customer.id;
+  }
+
   return {
     name: "stripe",
 
@@ -72,6 +84,44 @@ export function createStripeProvider() {
         },
       });
       return { clientSecret: accountSession.client_secret };
+    },
+
+    async paymentMethodSetupSession(user) {
+      const customerId = await ensureCustomer(user);
+      const ephemeralKey = await stripe.ephemeralKeys.create(
+        { customer: customerId },
+        { apiVersion: "2024-06-20" }
+      );
+      const setupIntent = await stripe.setupIntents.create({
+        customer: customerId,
+        payment_method_types: ["card"],
+        usage: "off_session",
+        metadata: { ocUserId: user.id },
+      });
+      return {
+        customerId,
+        customerEphemeralKeySecret: ephemeralKey.secret,
+        setupIntentClientSecret: setupIntent.client_secret,
+      };
+    },
+
+    async paymentMethods(user) {
+      const customerId = await ensureCustomer(user);
+      const list = await stripe.paymentMethods.list({
+        customer: customerId,
+        type: "card",
+        limit: 10,
+      });
+      return {
+        methods: list.data.map((pm) => ({
+          id: pm.id,
+          brand: pm.card?.brand ?? "card",
+          last4: pm.card?.last4 ?? "••••",
+          funding: pm.card?.funding ?? "unknown",
+          expMonth: pm.card?.exp_month ?? null,
+          expYear: pm.card?.exp_year ?? null,
+        })),
+      };
     },
 
     async beginFunding({ collab, payer }) {

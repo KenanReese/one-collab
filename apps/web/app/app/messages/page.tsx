@@ -8,8 +8,6 @@ import {
   buildCallEventBody,
   buildCallInviteBody,
   fileToBase64,
-  makeCallRoomId,
-  makeCallUrl,
   parseCallEvent,
   parseCallInvite,
   type ChatCallEventKind,
@@ -158,37 +156,40 @@ function MessagesInner() {
 
   async function startCall(type: ChatCallType) {
     if (!token || !active) return;
-    const room = makeCallRoomId(active.id);
-    const url = makeCallUrl(room, type);
-    const body = buildCallInviteBody(type, room, url);
     try {
+      const { call } = await api.startCall(token, active.id, type);
+      const body = buildCallInviteBody(call.type, call.id, call.room, call.createdAt);
       const { message } = await api.sendMessage(token, active.id, { body });
       setMessages((prev) => [...prev, message]);
       refreshConvos();
-      openCallUrl(url);
+      openCallUrl(call.joinUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start call.");
     }
   }
 
-  async function sendCallEvent(kind: ChatCallEventKind, type: ChatCallType, room: string) {
+  async function sendCallEvent(kind: ChatCallEventKind, type: ChatCallType, callId: string, room?: string) {
     if (!token || !active) return;
-    await api.sendMessage(token, active.id, { body: buildCallEventBody(kind, type, room) });
+    await api.sendMessage(token, active.id, { body: buildCallEventBody(kind, type, callId, room) });
   }
 
-  async function joinCall(invite: { type: ChatCallType; room: string; url: string }) {
+  async function joinCall(invite: { type: ChatCallType; room: string; callId: string }) {
+    if (!token || !active) return;
     try {
-      await sendCallEvent("joined", invite.type, invite.room);
+      const { call } = await api.joinCall(token, invite.callId);
+      await sendCallEvent("joined", invite.type, invite.callId, invite.room);
       refreshConvos();
+      openCallUrl(call.joinUrl);
     } catch {
-      // don't block join on status event errors
+      setError("Could not join call.");
     }
-    openCallUrl(invite.url);
   }
 
-  async function declineCall(invite: { type: ChatCallType; room: string }) {
+  async function declineCall(invite: { type: ChatCallType; room: string; callId: string }) {
+    if (!token || !active) return;
     try {
-      await sendCallEvent("missed", invite.type, invite.room);
+      await api.endCall(token, invite.callId, "missed");
+      await sendCallEvent("missed", invite.type, invite.callId, invite.room);
       await refreshThread();
       refreshConvos();
     } catch (err) {
@@ -196,10 +197,10 @@ function MessagesInner() {
     }
   }
 
-  function inviteStatus(invite: { room: string; startedAt: string }): "ringing" | "joined" | "missed" {
+  function inviteStatus(invite: { callId: string; room: string; startedAt: string }): "ringing" | "joined" | "missed" {
     const roomEvents = messages
       .map((m) => parseCallEvent(m.body))
-      .filter((e): e is NonNullable<ReturnType<typeof parseCallEvent>> => Boolean(e && e.room === invite.room));
+      .filter((e): e is NonNullable<ReturnType<typeof parseCallEvent>> => Boolean(e && (e.callId === invite.callId || e.room === invite.room)));
     if (roomEvents.some((e) => e.kind === "joined")) return "joined";
     if (roomEvents.some((e) => e.kind === "missed")) return "missed";
     const ageMs = Date.now() - new Date(invite.startedAt).getTime();

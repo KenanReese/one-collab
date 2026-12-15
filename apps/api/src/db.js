@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash text NOT NULL,
   balance_cents integer NOT NULL DEFAULT 500 CHECK (balance_cents >= 0),
   stripe_account_id text,
+  stripe_customer_id text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -72,6 +73,7 @@ CREATE INDEX IF NOT EXISTS collabs_payee_idx ON collabs (payee_id);
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS bio text NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id text;
 
 CREATE TABLE IF NOT EXISTS posts (
   id uuid PRIMARY KEY,
@@ -193,6 +195,23 @@ CREATE TABLE IF NOT EXISTS message_reads (
   last_read_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, peer_id)
 );
+
+CREATE TABLE IF NOT EXISTS calls (
+  id uuid PRIMARY KEY,
+  caller_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  callee_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  room text NOT NULL UNIQUE,
+  type text NOT NULL CHECK (type IN ('voice', 'video')),
+  status text NOT NULL DEFAULT 'ringing' CHECK (status IN ('ringing', 'joined', 'ended', 'missed')),
+  provider text NOT NULL DEFAULT 'jitsi',
+  join_url text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  joined_at timestamptz,
+  ended_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS calls_caller_idx ON calls (caller_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS calls_callee_idx ON calls (callee_id, created_at DESC);
 
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS story_id uuid REFERENCES stories(id) ON DELETE SET NULL;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_url text;

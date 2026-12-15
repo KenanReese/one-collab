@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Dimensions,
   Image,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -14,10 +14,11 @@ import {
   TextInput,
   View,
 } from "react-native";
-import * as ImagePicker from "expo-image-picker";
+import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import * as FileSystem from "expo-file-system/legacy";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useAudioPlayer, setAudioModeAsync } from "expo-audio";
+import Svg, { Circle } from "react-native-svg";
 import {
   absUrl,
   api,
@@ -161,36 +162,52 @@ function MusicPicker({
 }
 
 export type CapturedMedia = { base64DataUrl: string; mediaType: "image" | "video"; previewUri: string };
+const VIDEO_MAX_MS = 15_000;
+const VIDEO_MIN_MS = 900;
+const ZOOM_SWIPE_DISTANCE = 220;
+const ZOOM_MAX = 0.85;
 
-/**
- * Open the camera to capture a photo or short video for a story.
- * Android's system camera can only do one mode at a time, so the
- * kind must be chosen up front.
- */
-export async function captureStoryMedia(kind: "image" | "video"): Promise<CapturedMedia | null> {
-  const cam = await ImagePicker.requestCameraPermissionsAsync();
-  if (!cam.granted) return null;
-  const result = await ImagePicker.launchCameraAsync(
-    kind === "video"
-      ? {
-          mediaTypes: ["videos"],
-          videoMaxDuration: 15,
-          videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
-        }
-      : { mediaTypes: ["images"], quality: 0.6, base64: true }
-  );
-  if (result.canceled || !result.assets[0]) return null;
-  const asset = result.assets[0];
-  if (kind === "video" || asset.type === "video") {
-    const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
-    const mime = asset.uri.toLowerCase().endsWith(".mov") ? "video/quicktime" : "video/mp4";
-    return { base64DataUrl: `data:${mime};base64,${base64}`, mediaType: "video", previewUri: asset.uri };
+async function mediaFromVideoUri(uri: string): Promise<CapturedMedia> {
+  const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+  const mime = uri.toLowerCase().endsWith(".mov")
+    ? "video/quicktime"
+    : uri.toLowerCase().endsWith(".webm")
+    ? "video/webm"
+    : "video/mp4";
+  return { base64DataUrl: `data:${mime};base64,${base64}`, mediaType: "video", previewUri: uri };
+}
+
+function latestStory(group: StoryGroup | undefined): Story | undefined {
+  if (!group || group.stories.length === 0) return undefined;
+  return group.stories[group.stories.length - 1];
+}
+
+function StoryVideoThumb({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = false;
+    p.muted = true;
+    p.pause();
+  });
+  return <VideoView player={player} style={styles.bubbleMedia} contentFit="cover" nativeControls={false} />;
+}
+
+function StoryBubblePreview({
+  story,
+  user,
+  size,
+}: {
+  story?: Story;
+  user: { name: string; avatarUrl?: string | null };
+  size: number;
+}) {
+  const mediaUrl = story ? absUrl(story.mediaUrl) : null;
+  if (mediaUrl && story?.mediaType === "video") {
+    return <StoryVideoThumb uri={mediaUrl} />;
   }
-  return {
-    base64DataUrl: `data:image/jpeg;base64,${asset.base64}`,
-    mediaType: "image",
-    previewUri: asset.uri,
-  };
+  if (mediaUrl) {
+    return <Image source={{ uri: mediaUrl }} style={styles.bubbleMedia} resizeMode="cover" />;
+  }
+  return <Avatar user={user} size={size} />;
 }
 
 // ---------- stories row ----------
@@ -207,6 +224,7 @@ export function StoriesRow({
   const [groups, setGroups] = useState<StoryGroup[]>([]);
   const [compose, setCompose] = useState<CapturedMedia | null>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -222,45 +240,52 @@ export function StoriesRow({
     refresh();
   }, [refresh]);
 
-  async function startCapture() {
+  function startCapture() {
     setError(null);
-    Alert.alert("New story", "What do you want to capture?", [
-      { text: "📷 Photo", onPress: () => capture("image") },
-      { text: "🎥 Video (15s)", onPress: () => capture("video") },
-      { text: "Cancel", style: "cancel" },
-    ]);
+    setCaptureOpen(true);
   }
 
-  async function capture(kind: "image" | "video") {
-    try {
-      const media = await captureStoryMedia(kind);
-      if (media) setCompose(media);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open the camera.");
-    }
-  }
+  const mine = groups.find((g) => g.user.id === me.id);
+  const others = groups.filter((g) => g.user.id !== me.id);
+  const viewerGroups = mine ? [mine, ...others] : others;
 
   return (
     <View style={{ marginBottom: 14 }}>
       <ErrorBanner message={error} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
         {/* Own bubble with + */}
-        <Pressable style={styles.bubbleWrap} onPress={startCapture}>
+        <Pressable
+          style={styles.bubbleWrap}
+          onPress={() => {
+            if (mine) setViewerIndex(0);
+            else startCapture();
+          }}
+        >
           <View style={styles.bubble}>
-            <Avatar user={me} size={58} />
-            <View style={styles.plusBadge}>
-              <Text style={{ color: "#09090b", fontSize: 14, fontWeight: "900", lineHeight: 16 }}>+</Text>
-            </View>
+            <StoryBubblePreview story={latestStory(mine)} user={me} size={58} />
           </View>
+          <Pressable
+            style={styles.plusBadge}
+            onPress={(event) => {
+              event.stopPropagation();
+              startCapture();
+            }}
+          >
+            <Text style={{ color: "#09090b", fontSize: 14, fontWeight: "900", lineHeight: 16 }}>+</Text>
+          </Pressable>
           <Text style={styles.bubbleLabel} numberOfLines={1}>
             Your story
           </Text>
         </Pressable>
 
-        {groups.map((g, i) => (
-          <Pressable key={g.user.id} style={styles.bubbleWrap} onPress={() => setViewerIndex(i)}>
+        {others.map((g, i) => (
+          <Pressable
+            key={g.user.id}
+            style={styles.bubbleWrap}
+            onPress={() => setViewerIndex(mine ? i + 1 : i)}
+          >
             <View style={[styles.bubble, styles.bubbleRing]}>
-              <Avatar user={g.user} size={54} />
+              <StoryBubblePreview story={latestStory(g)} user={g.user} size={54} />
             </View>
             <Text style={styles.bubbleLabel} numberOfLines={1}>
               {g.user.id === me.id ? "You" : `@${g.user.handle}`}
@@ -282,10 +307,20 @@ export function StoriesRow({
         />
       )}
 
-      {viewerIndex !== null && groups[viewerIndex] && (
+      {captureOpen && (
+        <StoryCaptureModal
+          onClose={() => setCaptureOpen(false)}
+          onCaptured={(media) => {
+            setCaptureOpen(false);
+            setCompose(media);
+          }}
+        />
+      )}
+
+      {viewerIndex !== null && viewerGroups[viewerIndex] && (
         <StoryViewer
           token={token}
-          groups={groups}
+          groups={viewerGroups}
           startGroup={viewerIndex}
           onClose={() => {
             setViewerIndex(null);
@@ -294,6 +329,240 @@ export function StoriesRow({
         />
       )}
     </View>
+  );
+}
+
+function StoryCaptureModal({
+  onClose,
+  onCaptured,
+}: {
+  onClose: () => void;
+  onCaptured: (media: CapturedMedia) => void;
+}) {
+  const [permission, requestPermission] = useCameraPermissions();
+  const [microphonePermission, requestMicrophonePermission] = useMicrophonePermissions();
+  const camera = useRef<CameraView | null>(null);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const progressTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gestureStartY = useRef<number | null>(null);
+  const longPressTriggered = useRef(false);
+  const stopRequested = useRef(false);
+  const pendingStopAfterStart = useRef(false);
+  const recordingRef = useRef(false);
+  const recordStart = useRef(0);
+  const [busy, setBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [zoom, setZoom] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (permission && !permission.granted && permission.canAskAgain) {
+      requestPermission();
+    }
+    if (microphonePermission && !microphonePermission.granted && microphonePermission.canAskAgain) {
+      requestMicrophonePermission();
+    }
+  }, [permission, requestPermission, microphonePermission, requestMicrophonePermission]);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimer.current) clearTimeout(holdTimer.current);
+      if (progressTimer.current) clearInterval(progressTimer.current);
+      if (stopTimer.current) clearTimeout(stopTimer.current);
+    };
+  }, []);
+
+  function beginCapturePress(startY: number) {
+    longPressTriggered.current = false;
+    pendingStopAfterStart.current = false;
+    gestureStartY.current = startY;
+    setZoom(0);
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = setTimeout(() => {
+      longPressTriggered.current = true;
+      startRecording();
+    }, 220);
+  }
+
+  function updateCaptureZoom(nextY: number) {
+    if (!longPressTriggered.current || gestureStartY.current == null) return;
+    const delta = gestureStartY.current - nextY;
+    const pct = Math.max(0, Math.min(1, delta / ZOOM_SWIPE_DISTANCE));
+    setZoom(pct * ZOOM_MAX);
+  }
+
+  function endCapturePress() {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    gestureStartY.current = null;
+    if (longPressTriggered.current) {
+      if (recordingRef.current) stopRecording();
+      else pendingStopAfterStart.current = true;
+      return;
+    }
+    capturePhoto();
+  }
+
+  const captureResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (event) => {
+        beginCapturePress(event.nativeEvent.pageY);
+      },
+      onPanResponderMove: (event) => {
+        updateCaptureZoom(event.nativeEvent.pageY);
+      },
+      onPanResponderRelease: () => {
+        endCapturePress();
+      },
+      onPanResponderTerminate: () => {
+        endCapturePress();
+      },
+      onPanResponderTerminationRequest: () => false,
+    })
+  ).current;
+
+  async function capturePhoto() {
+    if (busy || recording || !camera.current) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const shot = await camera.current.takePictureAsync({ quality: 0.7, base64: true, mirror: true });
+      if (!shot?.uri || !shot?.base64) throw new Error("Could not capture photo.");
+      onCaptured({
+        base64DataUrl: `data:image/jpeg;base64,${shot.base64}`,
+        mediaType: "image",
+        previewUri: shot.uri,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not capture photo.");
+      setBusy(false);
+    }
+  }
+
+  async function startRecording() {
+    if (busy || recording || !camera.current) return;
+    if (!microphonePermission?.granted) {
+      const requested = await requestMicrophonePermission();
+      if (!requested.granted) {
+        setError("Microphone access is required to record story videos.");
+        return;
+      }
+    }
+    setBusy(true);
+    recordingRef.current = true;
+    setRecording(true);
+    setElapsedMs(0);
+    setError(null);
+    stopRequested.current = false;
+    if (stopTimer.current) {
+      clearTimeout(stopTimer.current);
+      stopTimer.current = null;
+    }
+    recordStart.current = Date.now();
+    progressTimer.current = setInterval(() => {
+      setElapsedMs(Math.min(VIDEO_MAX_MS, Date.now() - recordStart.current));
+    }, 100);
+    if (pendingStopAfterStart.current) {
+      pendingStopAfterStart.current = false;
+      setTimeout(() => {
+        stopRecording();
+      }, 0);
+    }
+    try {
+      const recorded = await camera.current.recordAsync({ maxDuration: VIDEO_MAX_MS / 1000 });
+      if (!recorded?.uri) throw new Error("Could not record video.");
+      const media = await mediaFromVideoUri(recorded.uri);
+      onCaptured(media);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not record video.";
+      if (!/before any data could be produced/i.test(message)) {
+        setError(message);
+      }
+      setBusy(false);
+    } finally {
+      recordingRef.current = false;
+      setRecording(false);
+      if (progressTimer.current) clearInterval(progressTimer.current);
+      progressTimer.current = null;
+      setElapsedMs(0);
+      setZoom(0);
+    }
+  }
+
+  async function stopRecording() {
+    if (!recordingRef.current || !camera.current) return;
+    if (stopRequested.current) return;
+    stopRequested.current = true;
+    try {
+      const elapsed = Date.now() - recordStart.current;
+      const remaining = Math.max(0, VIDEO_MIN_MS - elapsed);
+      if (remaining > 0) {
+        stopTimer.current = setTimeout(() => {
+          stopTimer.current = null;
+          if (camera.current) camera.current.stopRecording();
+        }, remaining);
+      } else {
+        camera.current.stopRecording();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not stop recording.");
+    }
+  }
+
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <View style={styles.captureRoot}>
+        {permission?.granted ? (
+          <CameraView style={StyleSheet.absoluteFill} ref={camera} facing="front" mirror zoom={zoom} />
+        ) : (
+          <View style={styles.captureCenter}>
+            <Text style={{ color: colors.text, fontSize: 16, marginBottom: 12 }}>Camera access is required.</Text>
+            <Button title="Grant camera access" onPress={requestPermission} />
+          </View>
+        )}
+        <View style={styles.captureTop}>
+          <Button title="Close" onPress={onClose} variant="secondary" />
+          <Text style={styles.captureHint}>Tap for photo · Hold for 15s video</Text>
+        </View>
+        <View style={styles.captureBottom}>
+          <ErrorBanner message={error} />
+          <View
+            {...captureResponder.panHandlers}
+            style={[styles.captureTapArea, !permission?.granted && { opacity: 0.6 }]}
+          >
+            <View style={styles.captureRingBase} />
+            {recording && (
+              <Svg width={96} height={96} style={styles.captureProgressSvg}>
+                <Circle
+                  cx={48}
+                  cy={48}
+                  r={44}
+                  stroke={colors.accent}
+                  strokeWidth={4}
+                  fill="none"
+                  strokeDasharray={276.46}
+                  strokeDashoffset={276.46 * (1 - elapsedMs / VIDEO_MAX_MS)}
+                  strokeLinecap="round"
+                  rotation={-90}
+                  originX={48}
+                  originY={48}
+                />
+              </Svg>
+            )}
+            <View style={[styles.captureButton, recording && styles.captureButtonRecording]} />
+            {recording && (
+              <Text style={styles.captureTimerText}>{Math.max(0, Math.ceil((VIDEO_MAX_MS - elapsedMs) / 1000))}</Text>
+            )}
+          </View>
+          {recording && (
+            <Text style={styles.captureZoomHint}>Slide up while holding to zoom ({zoom.toFixed(2)}x)</Text>
+          )}
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -807,29 +1076,88 @@ export function userStoriesAsGroup(user: PublicUser, stories: Story[]): StoryGro
 }
 
 const styles = StyleSheet.create({
-  bubbleWrap: { alignItems: "center", width: 68 },
+  bubbleWrap: { alignItems: "center", position: "relative", width: 68 },
   bubble: {
     alignItems: "center",
+    backgroundColor: colors.card,
     borderRadius: 34,
     height: 64,
     justifyContent: "center",
+    overflow: "hidden",
     width: 64,
   },
   bubbleRing: { borderColor: colors.accent, borderWidth: 2.5 },
+  bubbleMedia: { height: "100%", width: "100%" },
   plusBadge: {
     alignItems: "center",
     backgroundColor: colors.accent,
     borderColor: colors.bg,
     borderRadius: 11,
     borderWidth: 2,
-    bottom: 0,
+    bottom: 20,
     height: 22,
     justifyContent: "center",
     position: "absolute",
-    right: 0,
+    right: 2,
+    zIndex: 5,
     width: 22,
   },
   bubbleLabel: { color: colors.muted, fontSize: 11, marginTop: 4, maxWidth: 66 },
+  captureRoot: { backgroundColor: "#000", flex: 1 },
+  captureCenter: { alignItems: "center", flex: 1, justifyContent: "center", paddingHorizontal: 20 },
+  captureTop: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingTop: Platform.select({ ios: 58, default: 24 }),
+  },
+  captureHint: {
+    backgroundColor: "rgba(0,0,0,0.55)",
+    borderRadius: 999,
+    color: "#fff",
+    fontSize: 12,
+    overflow: "hidden",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  captureBottom: {
+    alignItems: "center",
+    bottom: 30,
+    left: 0,
+    position: "absolute",
+    right: 0,
+  },
+  captureTapArea: {
+    alignItems: "center",
+    height: 110,
+    justifyContent: "center",
+    marginTop: 10,
+    width: 110,
+  },
+  captureZoomHint: { color: colors.muted, fontSize: 12, marginTop: 10 },
+  captureRingBase: {
+    borderColor: "rgba(255,255,255,0.55)",
+    borderRadius: 48,
+    borderWidth: 3,
+    height: 96,
+    position: "absolute",
+    width: 96,
+  },
+  captureProgressSvg: { position: "absolute" },
+  captureButton: {
+    backgroundColor: "#fff",
+    borderRadius: 32,
+    height: 64,
+    width: 64,
+  },
+  captureButtonRecording: {
+    backgroundColor: "#ef4444",
+    borderRadius: 14,
+    height: 38,
+    width: 38,
+  },
+  captureTimerText: { color: "#fff", fontSize: 12, fontWeight: "700", marginTop: 8, position: "absolute", top: 96 },
   composeRoot: { backgroundColor: "#000", flex: 1 },
   composeMedia: { height: SCREEN_H * 0.62, width: "100%" },
   placeHint: {

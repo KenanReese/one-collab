@@ -97,7 +97,7 @@ function UserProfileInner() {
               onClick={() => router.push(`/app/collabs?book=${encodeURIComponent(profile.user.email)}`)}
               className="rounded-xl bg-emerald-400/15 px-6 py-2.5 font-bold text-emerald-300 transition hover:bg-emerald-400/25"
             >
-              Book a collab
+              Request Collab
             </button>
           </div>
 

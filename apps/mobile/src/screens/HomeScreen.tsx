@@ -104,7 +104,7 @@ export function HomeScreen({
       />
 
       <View style={[styles.fab, { bottom: 86 + insets.bottom }]}>
-        <Button title="+ New collab" onPress={onNewCollab} />
+        <Button title="+ Request collab" onPress={onNewCollab} />
       </View>
     </View>
   );

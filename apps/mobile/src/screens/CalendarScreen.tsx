@@ -58,7 +58,7 @@ export function CalendarScreen({
     a.scheduledAt.localeCompare(b.scheduledAt)
   );
   const upcoming = collabs
-    .filter((c) => new Date(c.scheduledAt) >= new Date() && ["proposed", "accepted", "funded"].includes(c.status))
+    .filter((c) => new Date(c.scheduledAt) >= new Date() && ["proposed", "terms_proposed", "accepted", "funded"].includes(c.status))
     .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
     .slice(0, 5);
 

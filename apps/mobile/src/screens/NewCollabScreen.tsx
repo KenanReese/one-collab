@@ -74,21 +74,21 @@ export function NewCollabScreen({
         <Text style={styles.back} onPress={onBack}>
           ‹ Back
         </Text>
-        <Text style={styles.title}>New collab</Text>
+        <Text style={styles.title}>Request collab</Text>
         <Text style={styles.subtitle}>
-          Propose the booking. Once they accept, you lock the deposit and it's protected.
+          Send your request first. If accepted, they send final terms back for you to approve and lock in escrow.
         </Text>
 
         <ErrorBanner message={error} />
         <Input
-          label="Collaborator's email"
+          label="Who are you requesting?"
           placeholder="artist@example.com"
           keyboardType="email-address"
           value={form.payeeEmail}
           onChangeText={(payeeEmail) => setForm({ ...form, payeeEmail })}
         />
         <Input
-          label="Title"
+          label="Request title"
           placeholder={form.workflow === "brand_deal" ? "Instagram reel package for winter launch" : "Live set at Warehouse 9"}
           autoCapitalize="sentences"
           value={form.title}
@@ -110,27 +110,27 @@ export function NewCollabScreen({
           </View>
         </View>
         <Input
-          label="Total amount (USD)"
+          label="Suggested total amount (USD)"
           placeholder="300"
           keyboardType="decimal-pad"
           value={form.amount}
           onChangeText={(amount) => setForm({ ...form, amount })}
         />
         <Input
-          label="Deposit (USD, defaults to full amount)"
+          label="Suggested deposit (USD, defaults to full amount)"
           placeholder="300"
           keyboardType="decimal-pad"
           value={form.deposit}
           onChangeText={(deposit) => setForm({ ...form, deposit })}
         />
         <Input
-          label="When (YYYY-MM-DD HH:MM)"
+          label="Suggested schedule (YYYY-MM-DD HH:MM)"
           placeholder="2026-12-15 21:00"
           value={form.scheduledAt}
           onChangeText={(scheduledAt) => setForm({ ...form, scheduledAt })}
         />
         <Input
-          label="Location"
+          label="Suggested location"
           placeholder={form.workflow === "brand_deal" ? "Remote / online" : "Warehouse 9, Detroit"}
           autoCapitalize="words"
           value={form.location}
@@ -156,14 +156,14 @@ export function NewCollabScreen({
           </>
         )}
         <Input
-          label="Details (optional)"
+          label="Request notes (optional)"
           placeholder="Set length, equipment, arrival time…"
           autoCapitalize="sentences"
           multiline
           value={form.description}
           onChangeText={(description) => setForm({ ...form, description })}
         />
-        <Button title="Propose collab" onPress={submit} busy={busy} />
+        <Button title="Send request" onPress={submit} busy={busy} />
       </ScrollView>
     </KeyboardAvoidingView>
   );

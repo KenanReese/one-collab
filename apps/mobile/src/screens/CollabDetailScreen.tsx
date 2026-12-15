@@ -11,6 +11,12 @@ import { colors } from "../theme";
 
 type CampaignUpload = { base64DataUrl: string; mediaType: "image" | "video"; previewUri: string };
 
+function toLocalScheduleInput(iso: string) {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 async function pickCampaignMedia(): Promise<CampaignUpload | null> {
   const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!perm.granted) return null;
@@ -61,6 +67,15 @@ export function CollabDetailScreen({
   const [reviewFeedback, setReviewFeedback] = useState("");
   const [uploadingTarget, setUploadingTarget] = useState<"draft" | "deliverable" | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{ target: "draft" | "deliverable"; percent: number } | null>(null);
+  const [termsTitle, setTermsTitle] = useState("");
+  const [termsDescription, setTermsDescription] = useState("");
+  const [termsAmount, setTermsAmount] = useState("");
+  const [termsDeposit, setTermsDeposit] = useState("");
+  const [termsSchedule, setTermsSchedule] = useState("");
+  const [termsLocation, setTermsLocation] = useState("");
+  const [termsCampaignBrief, setTermsCampaignBrief] = useState("");
+  const [termsPlatform, setTermsPlatform] = useState("");
+  const [termsSeedKey, setTermsSeedKey] = useState("");
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const refresh = useCallback(async () => {
@@ -80,6 +95,21 @@ export function CollabDetailScreen({
     return () => clearInterval(interval);
   }, [refresh, token]);
 
+  useEffect(() => {
+    if (!collab || !["proposed", "terms_proposed"].includes(collab.status)) return;
+    const seedKey = `${collab.id}:${collab.status}`;
+    if (termsSeedKey === seedKey) return;
+    setTermsTitle(collab.title);
+    setTermsDescription(collab.description ?? "");
+    setTermsAmount((collab.amountCents / 100).toFixed(2));
+    setTermsDeposit((collab.depositCents / 100).toFixed(2));
+    setTermsSchedule(toLocalScheduleInput(collab.scheduledAt));
+    setTermsLocation(collab.location ?? "");
+    setTermsCampaignBrief(collab.campaign?.brief ?? "");
+    setTermsPlatform(collab.campaign?.platform ?? "");
+    setTermsSeedKey(seedKey);
+  }, [collab, termsSeedKey]);
+
   async function act(action: "accept" | "cancel") {
     setError(null);
     setBusy(true);
@@ -93,9 +123,7 @@ export function CollabDetailScreen({
     }
   }
 
-  async function fund() {
-    setError(null);
-    setBusy(true);
+  async function lockEscrow() {
     try {
       const result = await api.fund(token, collabId);
       if (result.funded) {
@@ -118,7 +146,65 @@ export function CollabDetailScreen({
       const confirmed = await api.fundConfirm(token, collabId);
       setCollab(confirmed.collab);
     } catch (err) {
+      throw err;
+    }
+  }
+
+  async function fund() {
+    setError(null);
+    setBusy(true);
+    try {
+      await lockEscrow();
+    } catch (err) {
       setError(err instanceof Error ? err.message : "Payment failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendTerms() {
+    setError(null);
+    const amount = parseFloat(termsAmount);
+    if (!termsTitle.trim() || !amount || !termsSchedule.trim()) {
+      setError("Title, amount, and schedule are required.");
+      return;
+    }
+    const scheduled = new Date(termsSchedule);
+    if (Number.isNaN(scheduled.getTime())) {
+      setError("Enter schedule as YYYY-MM-DD HH:MM (e.g. 2026-12-15 21:00).");
+      return;
+    }
+    setBusy(true);
+    try {
+      const amountCents = Math.round(amount * 100);
+      const depositCents = termsDeposit.trim() ? Math.round(parseFloat(termsDeposit) * 100) : amountCents;
+      const { collab } = await api.proposeCollabTerms(token, collabId, {
+        title: termsTitle.trim(),
+        description: termsDescription.trim() || undefined,
+        amountCents,
+        depositCents,
+        scheduledAt: scheduled.toISOString(),
+        location: termsLocation.trim() || undefined,
+        campaignBrief: termsCampaignBrief.trim() || undefined,
+        contentPlatform: termsPlatform.trim() || undefined,
+      });
+      setCollab(collab);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send terms.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function acceptTermsAndFund() {
+    setError(null);
+    setBusy(true);
+    try {
+      const accepted = await api.acceptCollabTerms(token, collabId);
+      setCollab(accepted.collab);
+      await lockEscrow();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not accept terms.");
     } finally {
       setBusy(false);
     }
@@ -309,7 +395,7 @@ export function CollabDetailScreen({
         <StatusChip status={collab.status} />
       </View>
       <Text style={styles.sub}>
-        {collab.role === "payer" ? `You are booking @${other.handle}` : `@${other.handle} is booking you`}
+        {collab.role === "payer" ? `You requested @${other.handle}` : `@${other.handle} requested you`}
       </Text>
 
       <Card style={{ marginTop: 16 }}>
@@ -340,14 +426,90 @@ export function CollabDetailScreen({
                 </View>
               </Card>
             )}
-            <Button title="Accept collab" onPress={() => act("accept")} busy={busy} />
+            <Card>
+              <Text style={styles.checkinTitle}>Set your final terms</Text>
+              <Text style={styles.hint}>
+                Finalize boundaries, price, and schedule. Once sent, @{other.handle} can accept and lock escrow.
+              </Text>
+              <TextInput
+                style={styles.disputeInput}
+                placeholder="Title"
+                placeholderTextColor={colors.muted}
+                value={termsTitle}
+                onChangeText={setTermsTitle}
+              />
+              <TextInput
+                style={styles.disputeInput}
+                placeholder="Final amount in USD (e.g. 300)"
+                placeholderTextColor={colors.muted}
+                keyboardType="decimal-pad"
+                value={termsAmount}
+                onChangeText={setTermsAmount}
+              />
+              <TextInput
+                style={styles.disputeInput}
+                placeholder="Deposit in USD (defaults to full amount)"
+                placeholderTextColor={colors.muted}
+                keyboardType="decimal-pad"
+                value={termsDeposit}
+                onChangeText={setTermsDeposit}
+              />
+              <TextInput
+                style={styles.disputeInput}
+                placeholder="YYYY-MM-DD HH:MM"
+                placeholderTextColor={colors.muted}
+                value={termsSchedule}
+                onChangeText={setTermsSchedule}
+              />
+              <TextInput
+                style={styles.disputeInput}
+                placeholder="Location"
+                placeholderTextColor={colors.muted}
+                value={termsLocation}
+                onChangeText={setTermsLocation}
+              />
+              {collab.workflow === "brand_deal" && (
+                <>
+                  <TextInput
+                    style={styles.disputeInput}
+                    placeholder="Campaign brief"
+                    placeholderTextColor={colors.muted}
+                    value={termsCampaignBrief}
+                    onChangeText={setTermsCampaignBrief}
+                    multiline
+                  />
+                  <TextInput
+                    style={styles.disputeInput}
+                    placeholder="Content platform"
+                    placeholderTextColor={colors.muted}
+                    value={termsPlatform}
+                    onChangeText={setTermsPlatform}
+                  />
+                </>
+              )}
+              <TextInput
+                style={styles.disputeInput}
+                placeholder="Extra details (optional)"
+                placeholderTextColor={colors.muted}
+                value={termsDescription}
+                onChangeText={setTermsDescription}
+                multiline
+              />
+              <Button title="Send final terms" onPress={sendTerms} busy={busy} />
+            </Card>
           </>
         )}
         {collab.status === "proposed" && collab.role === "payer" && (
-          <Text style={styles.hint}>Waiting for @{other.handle} to accept…</Text>
+          <Text style={styles.hint}>Waiting for @{other.handle} to send final terms…</Text>
+        )}
+        {collab.status === "terms_proposed" && collab.role === "payer" && (
+          <Button title={`Accept terms & lock ${money(collab.amountCents)}`} onPress={acceptTermsAndFund} busy={busy} />
+        )}
+        {collab.status === "terms_proposed" && collab.role === "payee" && (
+          <Text style={styles.hint}>Waiting for @{other.handle} to accept your terms and lock escrow…</Text>
         )}
         {collab.status === "accepted" && collab.role === "payer" && (
-          <Button title={`Lock ${money(collab.amountCents)} deposit`} onPress={fund} busy={busy} />
+          <Button title={`Lock ${money(collab.amountCents)} escrow`} onPress={fund} busy={busy} />
         )}
         {collab.status === "accepted" && collab.role === "payee" && (
           <Text style={styles.hint}>Waiting for @{other.handle} to lock the deposit…</Text>
@@ -610,7 +772,7 @@ export function CollabDetailScreen({
           </Card>
         )}
 
-        {["proposed", "accepted", "funded"].includes(collab.status) && (
+        {["proposed", "terms_proposed", "accepted", "funded"].includes(collab.status) && (
           <Button title="Cancel collab" onPress={() => act("cancel")} variant="danger" busy={busy} />
         )}
       </View>

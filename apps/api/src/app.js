@@ -469,6 +469,44 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     })
   );
 
+  app.post(
+    "/api/calls/start",
+    auth,
+    wrap(async (req, res) => {
+      const peerId = typeof req.body?.peerId === "string" ? req.body.peerId : "";
+      const type = req.body?.type === "voice" ? "voice" : req.body?.type === "video" ? "video" : null;
+      if (!type) throw store.httpError(400, "type must be voice or video.");
+      const call = await social.startCall(req.user.id, peerId, type);
+      const recipient = await store.getUser(peerId);
+      sendPush(
+        recipient,
+        `${req.user.name} is calling`,
+        type === "video" ? "Incoming video call 🎥" : "Incoming voice call 📞",
+        { chatUserId: req.user.id, callId: call.id, callType: call.type }
+      );
+      res.status(201).json({ call });
+    })
+  );
+
+  app.post(
+    "/api/calls/:id/join",
+    auth,
+    wrap(async (req, res) => {
+      const call = await social.joinCall(req.params.id, req.user.id);
+      res.json({ call });
+    })
+  );
+
+  app.post(
+    "/api/calls/:id/end",
+    auth,
+    wrap(async (req, res) => {
+      const status = req.body?.status === "missed" ? "missed" : "ended";
+      const call = await social.endCall(req.params.id, req.user.id, status);
+      res.json({ call });
+    })
+  );
+
   // ---------- payments ----------
 
   app.get("/api/payments/config", (_req, res) => {
@@ -502,6 +540,22 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
     auth,
     wrap(async (req, res) => {
       res.json(await payments.accountSession(req.user));
+    })
+  );
+
+  app.post(
+    "/api/payments/payment-method/setup-session",
+    auth,
+    wrap(async (req, res) => {
+      res.json(await payments.paymentMethodSetupSession(req.user));
+    })
+  );
+
+  app.get(
+    "/api/payments/methods",
+    auth,
+    wrap(async (req, res) => {
+      res.json(await payments.paymentMethods(req.user));
     })
   );
 
@@ -668,6 +722,53 @@ export function createApp({ payments = createPaymentProvider() } = {}) {
       const collab = await store.acceptCollab(req.collab, req.user);
       const payer = await store.getUser(collab.payerId);
       sendPush(payer, "Collab accepted ✅", `${req.user.name} accepted “${collab.title}”. Lock the deposit to secure it.`, { collabId: collab.id });
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/terms",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const status = await payments.accountStatus(req.user);
+      if (!status.payoutsEnabled) {
+        throw store.httpError(409, "Finish payout setup before sending terms so payment can be released later.");
+      }
+      const collab = await store.proposeCollabTerms(req.collab, req.user, {
+        title: req.body?.title,
+        description: req.body?.description,
+        amountCents: req.body?.amountCents,
+        depositCents: req.body?.depositCents,
+        scheduledAt: req.body?.scheduledAt,
+        location: req.body?.location,
+        campaignBrief: req.body?.campaignBrief,
+        contentPlatform: req.body?.contentPlatform,
+      });
+      const payer = await store.getUser(collab.payerId);
+      sendPush(
+        payer,
+        "Collab terms ready ✍️",
+        `${req.user.name} sent final terms for “${collab.title}”. Accept to lock escrow.`,
+        { collabId: collab.id }
+      );
+      res.json({ collab: await store.collabView(collab, req.user) });
+    })
+  );
+
+  app.post(
+    "/api/collabs/:id/terms/accept",
+    auth,
+    loadCollab,
+    wrap(async (req, res) => {
+      const collab = await store.acceptCollabTerms(req.collab, req.user);
+      const payee = await store.getUser(collab.payeeId);
+      sendPush(
+        payee,
+        "Terms accepted ✅",
+        `${req.user.name} accepted the terms for “${collab.title}”. Escrow payment is being locked.`,
+        { collabId: collab.id }
+      );
       res.json({ collab: await store.collabView(collab, req.user) });
     })
   );

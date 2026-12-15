@@ -19,6 +19,7 @@ function rowToUser(row) {
     passwordHash: row.password_hash,
     balanceCents: row.balance_cents,
     stripeAccountId: row.stripe_account_id,
+    stripeCustomerId: row.stripe_customer_id,
     bio: row.bio ?? "",
     avatarUrl: row.avatar_url,
     pushToken: row.push_token,
@@ -225,6 +226,10 @@ export async function setStripeAccount(userId, accountId) {
   await query(`UPDATE users SET stripe_account_id = $2 WHERE id = $1`, [userId, accountId]);
 }
 
+export async function setStripeCustomer(userId, customerId) {
+  await query(`UPDATE users SET stripe_customer_id = $2 WHERE id = $1`, [userId, customerId]);
+}
+
 export async function setPushToken(userId, token) {
   await query(`UPDATE users SET push_token = $2 WHERE id = $1`, [userId, token ?? null]);
 }
@@ -392,6 +397,70 @@ export async function acceptCollab(collab, user) {
   );
   if (!rows[0]) throw httpError(409, "Collab can no longer be accepted.");
   await appendHistory(collab.id, event("accepted", user.id, "Collab accepted"));
+  return getCollab(collab.id);
+}
+
+export async function proposeCollabTerms(
+  collab,
+  user,
+  { title, description, amountCents, depositCents, scheduledAt, location, campaignBrief, contentPlatform }
+) {
+  if (user.id !== collab.payeeId) throw httpError(403, "Only the receiving collaborator can set terms.");
+  if (collab.status !== "proposed") throw httpError(409, `Terms can only be set while proposed (currently ${collab.status}).`);
+  const nextTitle = typeof title === "string" && title.trim() ? title.trim() : collab.title;
+  const nextDescription = typeof description === "string" ? description.trim() : collab.description;
+  const nextAmount = Number(amountCents);
+  if (!Number.isInteger(nextAmount) || nextAmount <= 0) throw httpError(400, "amountCents must be a positive integer.");
+  const nextDeposit = Number(depositCents ?? nextAmount);
+  if (!Number.isInteger(nextDeposit) || nextDeposit <= 0 || nextDeposit > nextAmount) {
+    throw httpError(400, "depositCents must be positive and no more than amountCents.");
+  }
+  const scheduled = new Date(scheduledAt);
+  if (Number.isNaN(scheduled.getTime())) throw httpError(400, "scheduledAt must be a valid date.");
+  const nextLocation = typeof location === "string" ? location.trim() : collab.location;
+  const campaign = normalizeCampaign(collab.workflow, {
+    brief: campaignBrief ?? collab.campaign?.brief ?? null,
+    platform: contentPlatform ?? collab.campaign?.platform ?? null,
+  });
+  const { rows } = await query(
+    `UPDATE collabs
+     SET title = $2,
+         description = $3,
+         amount_cents = $4,
+         deposit_cents = $5,
+         scheduled_at = $6,
+         location = $7,
+         campaign = $8::jsonb,
+         status = 'terms_proposed'
+     WHERE id = $1 AND status = 'proposed'
+     RETURNING *`,
+    [
+      collab.id,
+      nextTitle,
+      nextDescription,
+      nextAmount,
+      nextDeposit,
+      scheduled.toISOString(),
+      nextLocation,
+      JSON.stringify(campaign),
+    ]
+  );
+  if (!rows[0]) throw httpError(409, "Collab can no longer be updated.");
+  await appendHistory(collab.id, event("terms_proposed", user.id, "Collaborator proposed final terms"));
+  return getCollab(collab.id);
+}
+
+export async function acceptCollabTerms(collab, user) {
+  if (user.id !== collab.payerId) throw httpError(403, "Only the requesting user can accept terms.");
+  if (collab.status !== "terms_proposed") {
+    throw httpError(409, `Terms can only be accepted while terms are pending (currently ${collab.status}).`);
+  }
+  const { rows } = await query(
+    `UPDATE collabs SET status = 'accepted' WHERE id = $1 AND status = 'terms_proposed' RETURNING *`,
+    [collab.id]
+  );
+  if (!rows[0]) throw httpError(409, "Terms can no longer be accepted.");
+  await appendHistory(collab.id, event("terms_accepted", user.id, "Requester accepted terms"));
   return getCollab(collab.id);
 }
 
@@ -600,7 +669,7 @@ export async function markReleased(collab, { transferId = null, feeCents = 0, no
 
 export function assertCanCancel(collab, user) {
   if (!roleOf(collab, user)) throw httpError(403, "You are not part of this collab.");
-  if (!["proposed", "accepted", "funded"].includes(collab.status)) {
+  if (!["proposed", "terms_proposed", "accepted", "funded"].includes(collab.status)) {
     throw httpError(409, `Collab can't be cancelled while ${collab.status}.`);
   }
 }

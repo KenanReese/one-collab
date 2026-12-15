@@ -1,11 +1,29 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBar } from "expo-status-bar";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, BackHandler, Modal, Pressable, StyleSheet, Text, Vibration, View } from "react-native";
 import { StripeProvider } from "@stripe/stripe-react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { api, session, type Collab, type OCEvent, type PaymentsConfig, type PublicUser, type User } from "./src/api";
-import { registerForPush } from "./src/notifications";
+import * as WebBrowser from "expo-web-browser";
+import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
+import {
+  api,
+  buildCallEventBody,
+  session,
+  type Collab,
+  type OCEvent,
+  type PaymentsConfig,
+  type PublicUser,
+  type User,
+} from "./src/api";
+import { registerForPush, subscribeToIncomingCalls, type IncomingCallPush } from "./src/notifications";
+import {
+  bringAppToForeground,
+  endNativeCall,
+  setupNativeCalling,
+  showNativeIncomingCall,
+  subscribeToNativeCallActions,
+} from "./src/nativeCalling";
 import { colors } from "./src/theme";
 import { Avatar, OCLogo } from "./src/components";
 import { AuthScreen } from "./src/screens/AuthScreen";
@@ -23,6 +41,10 @@ import { WalletScreen, WalletTransactionsScreen } from "./src/screens/WalletScre
 import { KycScreen } from "./src/screens/KycScreen";
 
 type Tab = "feed" | "wallet" | "collabs" | "messages";
+const CALL_RINGING_MS = 45_000;
+const FALLBACK_RINGTONE = require("./assets/call-ringtone.wav");
+const CALL_RINGTONE_SOURCE = process.env.EXPO_PUBLIC_OC_CALL_RINGTONE_URL?.trim() || FALLBACK_RINGTONE;
+type IncomingCallState = IncomingCallPush & { receivedAt: number };
 
 type Overlay =
   | { name: "detail"; collabId: string }
@@ -63,6 +85,13 @@ function Root() {
   const [stack, setStack] = useState<Overlay[]>([]);
   const [payConfig, setPayConfig] = useState<PaymentsConfig | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
+  const [incomingTick, setIncomingTick] = useState(Date.now());
+  const [callActionBusy, setCallActionBusy] = useState(false);
+  const [callError, setCallError] = useState<string | null>(null);
+  const ringtone = useAudioPlayer();
+  const nativeCallReady = useRef(false);
+  const presentedNativeCallId = useRef<string | null>(null);
 
   const push = useCallback((o: Overlay) => setStack((s) => [...s, o]), []);
   const pop = useCallback(() => setStack((s) => s.slice(0, -1)), []);
@@ -119,7 +148,180 @@ function Root() {
     setMe(null);
     setStack([]);
     setTab("feed");
+    setIncomingCall(null);
   }, []);
+
+  const openChatByUserId = useCallback(
+    async (userId: string) => {
+      if (!token || !me) return;
+      try {
+        const { user } = await api.profile(token, userId);
+        setTab("messages");
+        setStack([{ name: "chat", user }]);
+      } catch {
+        // Chat can still be opened manually from Messages.
+      }
+    },
+    [token, me]
+  );
+
+  useEffect(() => {
+    if (!token || !me) return;
+    return subscribeToIncomingCalls((call) => {
+      setIncomingCall((prev) =>
+        prev?.callId === call.callId
+          ? prev
+          : {
+              ...call,
+              receivedAt: Date.now(),
+            }
+      );
+      setCallError(null);
+    });
+  }, [token, me]);
+
+  useEffect(() => {
+    let active = true;
+    if (!token || !me) return;
+    setupNativeCalling().then((ready) => {
+      if (active) nativeCallReady.current = ready;
+    });
+    return () => {
+      active = false;
+    };
+  }, [token, me]);
+
+  useEffect(() => {
+    if (!incomingCall) return;
+    const tickTimer = setInterval(() => setIncomingTick(Date.now()), 250);
+    let vibrateTimer: ReturnType<typeof setInterval> | null = setInterval(() => {
+      Vibration.vibrate(500);
+    }, 1400);
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    ringtone.replace(CALL_RINGTONE_SOURCE);
+    ringtone.loop = true;
+    ringtone.play();
+    return () => {
+      clearInterval(tickTimer);
+      if (vibrateTimer) clearInterval(vibrateTimer);
+      vibrateTimer = null;
+      Vibration.cancel();
+      ringtone.pause();
+    };
+  }, [incomingCall, ringtone]);
+
+  useEffect(() => {
+    if (!nativeCallReady.current) return;
+    if (incomingCall) {
+      if (presentedNativeCallId.current !== incomingCall.callId) {
+        showNativeIncomingCall(
+          incomingCall.callId,
+          incomingCall.callType === "video" ? "Incoming video call" : "Incoming voice call",
+          incomingCall.callType === "video"
+        );
+        presentedNativeCallId.current = incomingCall.callId;
+      }
+      return;
+    }
+    if (presentedNativeCallId.current) {
+      endNativeCall(presentedNativeCallId.current);
+      presentedNativeCallId.current = null;
+    }
+  }, [incomingCall]);
+
+  const autoMissIncomingCall = useCallback(
+    async (call: IncomingCallState) => {
+      if (!token) return;
+      try {
+        await api.endCall(token, call.callId, "missed");
+        await api.sendMessage(token, call.chatUserId, {
+          body: buildCallEventBody("missed", call.callType, call.callId),
+        });
+      } catch {
+        // Best effort: caller can still see ringing timeout state in chat based on age.
+      } finally {
+        setIncomingCall((prev) => (prev?.callId === call.callId ? null : prev));
+      }
+    },
+    [token]
+  );
+
+  useEffect(() => {
+    if (!incomingCall || callActionBusy) return;
+    const elapsed = incomingTick - incomingCall.receivedAt;
+    if (elapsed < CALL_RINGING_MS) return;
+    autoMissIncomingCall(incomingCall);
+  }, [autoMissIncomingCall, incomingCall, callActionBusy, incomingTick]);
+
+  const answerIncomingCall = useCallback(async () => {
+    if (!token || !incomingCall || callActionBusy) return;
+    setCallActionBusy(true);
+    setCallError(null);
+    try {
+      const { call } = await api.joinCall(token, incomingCall.callId);
+      await api.sendMessage(token, incomingCall.chatUserId, {
+        body: buildCallEventBody("joined", incomingCall.callType, incomingCall.callId, call.room),
+      });
+      setIncomingCall(null);
+      await openChatByUserId(incomingCall.chatUserId);
+      await WebBrowser.openBrowserAsync(call.joinUrl);
+    } catch (err) {
+      setCallError(err instanceof Error ? err.message : "Could not join this call.");
+    } finally {
+      setCallActionBusy(false);
+    }
+  }, [token, incomingCall, callActionBusy, openChatByUserId]);
+
+  const declineIncomingCall = useCallback(async () => {
+    if (!token || !incomingCall || callActionBusy) return;
+    setCallActionBusy(true);
+    setCallError(null);
+    try {
+      await autoMissIncomingCall(incomingCall);
+    } catch (err) {
+      setCallError(err instanceof Error ? err.message : "Could not decline this call.");
+    } finally {
+      setCallActionBusy(false);
+    }
+  }, [token, incomingCall, callActionBusy, autoMissIncomingCall]);
+
+  useEffect(() => {
+    if (!nativeCallReady.current) return;
+    return subscribeToNativeCallActions(
+      (callId) => {
+        if (incomingCall?.callId !== callId || callActionBusy) return;
+        bringAppToForeground();
+        answerIncomingCall();
+      },
+      (callId) => {
+        if (incomingCall?.callId !== callId || callActionBusy) return;
+        declineIncomingCall();
+      }
+    );
+  }, [incomingCall, callActionBusy, answerIncomingCall, declineIncomingCall]);
+
+  const incomingSecondsLeft = incomingCall
+    ? Math.max(0, Math.ceil((CALL_RINGING_MS - (incomingTick - incomingCall.receivedAt)) / 1000))
+    : 0;
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (incomingCall && !callActionBusy) {
+        declineIncomingCall();
+        return true;
+      }
+      if (stack.length > 0) {
+        pop();
+        return true;
+      }
+      if (tab !== "feed") {
+        setTab("feed");
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [incomingCall, callActionBusy, declineIncomingCall, stack.length, tab, pop]);
 
   if (!booted) {
     return (
@@ -267,7 +469,7 @@ function Root() {
           <View style={[styles.headerBrand, { top: Math.max(insets.top, 24) + 16 }]}>
             <OCLogo size={36} />
           </View>
-          <View style={[styles.headerActions, { top: Math.max(insets.top, 24) + 16 }]}>
+          <View style={[styles.headerActions, { top: Math.max(insets.top, 24) + 12 }]}>
             <Pressable style={styles.searchBtn} onPress={() => push({ name: "search" })}>
               <Ionicons name="search" size={20} color={colors.text} />
             </Pressable>
@@ -312,6 +514,47 @@ function Root() {
           ))}
         </View>
       )}
+
+      <Modal visible={Boolean(incomingCall)} transparent animationType="fade" onRequestClose={() => {}}>
+        <View style={styles.callOverlayBackdrop}>
+          <View style={styles.callOverlayCard}>
+            <Text style={styles.callOverlayTitle}>
+              {incomingCall?.callType === "video" ? "Incoming video call" : "Incoming voice call"}
+            </Text>
+            <Text style={styles.callOverlaySub}>
+              {incomingCall?.callType === "video"
+                ? "Someone is inviting you to a secure One Collab video call."
+                : "Someone is inviting you to a secure One Collab voice call."}
+            </Text>
+            <Text style={styles.callOverlayTimer}>
+              Ringing ends in {incomingSecondsLeft}s
+            </Text>
+            {callError ? <Text style={styles.callOverlayError}>{callError}</Text> : null}
+            <View style={styles.callOverlayActions}>
+              <Pressable
+                style={[styles.callOverlayBtn, styles.callOverlayDecline, callActionBusy && styles.callOverlayDisabled]}
+                disabled={callActionBusy}
+                onPress={declineIncomingCall}
+              >
+                <Text style={styles.callOverlayDeclineText}>Decline</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.callOverlayBtn, styles.callOverlayAccept, callActionBusy && styles.callOverlayDisabled]}
+                disabled={callActionBusy}
+                onPress={answerIncomingCall}
+              >
+                <Text style={styles.callOverlayAcceptText}>{callActionBusy ? "Joining..." : "Answer"}</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              disabled={callActionBusy || !incomingCall}
+              onPress={() => incomingCall && openChatByUserId(incomingCall.chatUserId)}
+            >
+              <Text style={styles.callOverlayOpenChat}>Open chat</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 
@@ -411,6 +654,34 @@ const styles = StyleSheet.create({
     top: -6,
   },
   badgeText: { color: "#fff", fontSize: 10, fontWeight: "800" },
+  callOverlayBackdrop: {
+    alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.65)",
+    flex: 1,
+    justifyContent: "center",
+    padding: 22,
+  },
+  callOverlayCard: {
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderRadius: 16,
+    borderWidth: 1,
+    maxWidth: 420,
+    padding: 18,
+    width: "100%",
+  },
+  callOverlayTitle: { color: colors.text, fontSize: 20, fontWeight: "800" },
+  callOverlaySub: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 6 },
+  callOverlayTimer: { color: colors.info, fontSize: 13, fontWeight: "700", marginTop: 10 },
+  callOverlayError: { color: colors.danger, fontSize: 13, marginTop: 10 },
+  callOverlayActions: { flexDirection: "row", gap: 10, marginTop: 16 },
+  callOverlayBtn: { alignItems: "center", borderRadius: 12, flex: 1, paddingVertical: 11 },
+  callOverlayDecline: { backgroundColor: "rgba(239,68,68,0.18)", borderColor: "#ef4444", borderWidth: 1 },
+  callOverlayAccept: { backgroundColor: colors.accent },
+  callOverlayDeclineText: { color: "#ef4444", fontSize: 14, fontWeight: "800" },
+  callOverlayAcceptText: { color: "#09090b", fontSize: 14, fontWeight: "800" },
+  callOverlayDisabled: { opacity: 0.6 },
+  callOverlayOpenChat: { color: colors.accent, fontSize: 13, fontWeight: "700", marginTop: 12, textAlign: "center" },
   plusBtn: {
     alignItems: "center",
     backgroundColor: colors.accent,

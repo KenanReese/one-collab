@@ -17,6 +17,7 @@ import { PayoutOnboardingModal } from "@/components/payout-onboarding";
 
 const statusStyles: Record<Collab["status"], string> = {
   proposed: "bg-amber-400/15 text-amber-300 border-amber-400/30",
+  terms_proposed: "bg-amber-400/15 text-amber-300 border-amber-400/30",
   accepted: "bg-sky-400/15 text-sky-300 border-sky-400/30",
   funded: "bg-emerald-400/15 text-emerald-300 border-emerald-400/30",
   completed: "bg-emerald-500/20 text-emerald-200 border-emerald-400/40",
@@ -108,6 +109,17 @@ function CollabsInner() {
     }
     setCheckout(null);
     await refresh();
+  }
+
+  async function acceptTermsAndFund(collab: Collab) {
+    if (!token) return;
+    try {
+      await api.acceptCollabTerms(token, collab.id);
+      await fund(collab);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not accept terms.");
+    }
   }
 
   async function openDispute() {
@@ -225,7 +237,7 @@ function CollabsInner() {
               onClick={() => setShowForm((v) => !v)}
               className="rounded-xl bg-emerald-400 px-5 py-2.5 font-semibold text-zinc-950 transition hover:bg-emerald-300"
             >
-              {showForm ? "Close" : "New collab"}
+              {showForm ? "Close" : "Request collab"}
             </button>
           </div>
 
@@ -300,6 +312,9 @@ function CollabsInner() {
                     {c.status === "accepted" && c.role === "payer" && (
                       <ActionButton onClick={() => fund(c)}>Lock deposit</ActionButton>
                     )}
+                    {c.status === "terms_proposed" && c.role === "payer" && (
+                      <ActionButton onClick={() => acceptTermsAndFund(c)}>Accept terms & lock escrow</ActionButton>
+                    )}
                     {c.status === "funded" && (
                       <button
                         onClick={() => setDisputeFor(c)}
@@ -308,7 +323,7 @@ function CollabsInner() {
                         Report a problem
                       </button>
                     )}
-                    {["proposed", "accepted", "funded"].includes(c.status) && (
+                    {["proposed", "terms_proposed", "accepted", "funded"].includes(c.status) && (
                       <button
                         onClick={() => run(() => api.action(token!, c.id, "cancel"))}
                         className="rounded-lg border border-white/15 px-4 py-2 text-sm text-zinc-300 transition hover:bg-white/5"
@@ -746,7 +761,7 @@ function NewCollabForm({
   return (
     <form onSubmit={submit} className="mt-8 grid gap-4 rounded-2xl border border-white/10 bg-white/5 p-6 sm:grid-cols-2">
       <label className="sm:col-span-2">
-        <span className="mb-1 block text-sm text-zinc-300">Collaborator&apos;s email</span>
+        <span className="mb-1 block text-sm text-zinc-300">Who are you requesting?</span>
         <input
           required
           type="email"
@@ -757,7 +772,7 @@ function NewCollabForm({
         />
       </label>
       <label className="sm:col-span-2">
-        <span className="mb-1 block text-sm text-zinc-300">Title</span>
+        <span className="mb-1 block text-sm text-zinc-300">Request title</span>
         <input
           required
           className={input}
@@ -778,7 +793,7 @@ function NewCollabForm({
         </select>
       </label>
       <label>
-        <span className="mb-1 block text-sm text-zinc-300">Total amount (USD)</span>
+        <span className="mb-1 block text-sm text-zinc-300">Suggested total amount (USD)</span>
         <input
           required
           type="number"
@@ -791,7 +806,7 @@ function NewCollabForm({
         />
       </label>
       <label>
-        <span className="mb-1 block text-sm text-zinc-300">Deposit (USD, optional)</span>
+        <span className="mb-1 block text-sm text-zinc-300">Suggested deposit (USD, optional)</span>
         <input
           type="number"
           min="1"
@@ -803,7 +818,7 @@ function NewCollabForm({
         />
       </label>
       <label>
-        <span className="mb-1 block text-sm text-zinc-300">When</span>
+        <span className="mb-1 block text-sm text-zinc-300">Suggested schedule</span>
         <input
           required
           type="datetime-local"
@@ -813,7 +828,7 @@ function NewCollabForm({
         />
       </label>
       <label>
-        <span className="mb-1 block text-sm text-zinc-300">Location</span>
+        <span className="mb-1 block text-sm text-zinc-300">Suggested location</span>
         <input
           className={input}
           placeholder={form.workflow === "brand_deal" ? "Remote / online" : "Warehouse 9, Detroit"}
@@ -845,7 +860,7 @@ function NewCollabForm({
         </>
       )}
       <label className="sm:col-span-2">
-        <span className="mb-1 block text-sm text-zinc-300">Details (optional)</span>
+        <span className="mb-1 block text-sm text-zinc-300">Request notes (optional)</span>
         <textarea
           className={input}
           rows={3}
@@ -859,7 +874,7 @@ function NewCollabForm({
         disabled={busy}
         className="rounded-xl bg-emerald-400 py-3 font-bold text-zinc-950 transition hover:bg-emerald-300 disabled:opacity-50 sm:col-span-2"
       >
-        {busy ? "Creating…" : "Propose collab"}
+        {busy ? "Sending…" : "Send request"}
       </button>
     </form>
   );

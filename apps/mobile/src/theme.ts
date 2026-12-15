@@ -13,6 +13,7 @@ export const colors = {
 
 export const statusColors: Record<string, string> = {
   proposed: colors.warning,
+  terms_proposed: colors.warning,
   accepted: colors.info,
   funded: colors.accent,
   completed: colors.accent,
